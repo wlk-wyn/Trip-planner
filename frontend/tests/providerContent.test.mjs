@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { providerTokens, providerUrl, officialVisitUrl, ticketOffers, ticketPriceReferences } from '../src/utils/providerContent.ts'
+import { providerTokens, providerUrl, officialVisitUrl, ticketOffers, ticketPriceReferences, ticketAvailabilityNotes } from '../src/utils/providerContent.ts'
 
 test('provider prices stay exact and returned platform links become clickable', () => {
   const tokens=providerTokens('门票 **￥4XX起** [查看商品](http://dpurl.cn/demo)')
@@ -10,6 +10,21 @@ test('provider prices stay exact and returned platform links become clickable', 
   const bare = providerTokens('入口 https://i.meituan.com/demo。')
   assert.equal(bare.find(token=>token.kind==='link').url,'https://i.meituan.com/demo')
   assert.equal(bare.at(-1).text,'。')
+})
+
+test('labelled supplier fields keep each product price, audience and link together',()=>{
+  const content='最早可订日期为2026-11-03，所选日期可能无法预订。\n\n门票方案\n**原价**：118.0元\n**适用人群**：成人\n**包含内容**：成人门票与讲解\n**购票链接**：[购票链接](https://www.meituan.com/ticket/demo-adult)\n\n门票方案\n**原价**：78.0元\n**适用人群**：学生\n**包含内容**：学生门票与讲解\n**购票链接**：[购票链接](https://www.meituan.com/ticket/demo-student)'
+  const offers=ticketOffers(content)
+  assert.equal(offers.length,2)
+  assert.equal(offers[0].titlePrice,'118.0元');assert.equal(offers[0].priceLabel,'原价（平台返回）')
+  assert.ok(offers[1].title.includes('学生'));assert.ok(offers[1].url.endsWith('demo-student'))
+  assert.ok(ticketAvailabilityNotes(content)[0].includes('2026-11-03'))
+})
+
+test('ambiguous multiple product links and unapproved URLs do not get invented price cards',()=>{
+  const fields='门票方案\n原价：118元\n包含内容：门票\n'
+  assert.deepEqual(ticketOffers(fields+'[购买](https://evil.invalid/x)'),[])
+  assert.deepEqual(ticketOffers(fields+'[甲](https://meituan.com/a) [乙](https://meituan.com/b)'),[])
 })
 
 test('executable HTML and lookalike domains never become live HTML or links', () => {

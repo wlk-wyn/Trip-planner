@@ -18,6 +18,9 @@ MAX_BYTES = 512_000
 CACHE_SECONDS = 600
 _cache = OrderedDict()
 _inflight = {}
+_started = {}
+_failures = OrderedDict()
+MAX_INFLIGHT = 2
 
 
 class MeituanError(Exception):
@@ -77,17 +80,26 @@ async def _fetch(city, query, token):
             'queried_at': datetime.now(timezone.utc).isoformat(), 'cached': False}
 
 
-async def query_travel(city, query):
+def _query_key(city, query):
     token = get_settings().meituan_travel_token.get_secret_value().strip()
     if not token:
         raise MeituanError(503, '尚未配置美团查询，请在后端设置 MEITUAN_TRAVEL_TOKEN')
-    key = (hashlib.sha256(token.encode()).hexdigest(), city, query)
+    return (hashlib.sha256(token.encode()).hexdigest(), city, query), token
+
+
+def _cached(key):
     cached = _cache.get(key)
     if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
         _cache.move_to_end(key)
         return {**cached[1], 'cached': True}
+
+
+def _start(key, city, query, token):
     task = _inflight.get(key)
     if task is None:
+        if len(_inflight) >= MAX_INFLIGHT:
+            raise MeituanError(429, '门票查询正在处理中，请稍后再查其他景点')
+        _failures.pop(key, None)
         async def run():
             async with asyncio.timeout(130):
                 result = await _fetch(city, query, token)
@@ -98,11 +110,52 @@ async def query_travel(city, query):
             return result
         task = asyncio.create_task(run())
         _inflight[key] = task
+        _started[key] = time.monotonic()
         def finished(done):
             _inflight.pop(key, None)
+            _started.pop(key, None)
             if not done.cancelled():
-                done.exception()  # retrieve when all HTTP callers disconnected
+                error = done.exception()
+                if error is not None:
+                    status = error.status if isinstance(error, MeituanError) else 504 if isinstance(error, TimeoutError) else 502
+                    message = str(error) if isinstance(error, MeituanError) else '美团查询暂未完成，请手动重试'
+                    _failures[key] = (time.monotonic(), status, message)
+                    while len(_failures) > 64: _failures.popitem(last=False)
         task.add_done_callback(finished)
+    return task
+
+
+def query_status(city, query):
+    key, _ = _query_key(city, query)
+    cached = _cached(key)
+    if cached is not None: return {'status': 'completed', **cached}
+    if key in _inflight:
+        return {'status': 'pending', 'elapsed_seconds': round(time.monotonic()-_started[key], 1), 'retry_after_seconds': 3}
+    failure = _failures.get(key)
+    if failure and time.monotonic()-failure[0] < CACHE_SECONDS:
+        raise MeituanError(failure[1], failure[2])
+    return {'status': 'not_started'}
+
+
+def start_query(city, query):
+    status = query_status(city, query)
+    if status['status'] != 'not_started': return status
+    key, token = _query_key(city, query)
+    _start(key, city, query, token)
+    return {'status': 'pending', 'elapsed_seconds': 0, 'retry_after_seconds': 3}
+
+
+def retry_query(city, query):
+    key, _ = _query_key(city, query)
+    _failures.pop(key, None)
+    return start_query(city, query)
+
+
+async def query_travel(city, query):
+    key, token = _query_key(city, query)
+    cached = _cached(key)
+    if cached is not None: return cached
+    task = _start(key, city, query, token)
     try:
         return dict(await asyncio.shield(task))
     except TimeoutError:
@@ -116,3 +169,5 @@ async def close_queries():
     if tasks:
         await asyncio.gather(*tasks, return_exceptions=True)
     _inflight.clear()
+    _started.clear()
+    _failures.clear()

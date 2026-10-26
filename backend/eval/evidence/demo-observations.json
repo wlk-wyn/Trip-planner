@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-10-26T09:14:29.443607+00:00",
+  "generated_at": "2026-10-26T15:20:48.181502+00:00",
   "scope": "public demo observations; not a production benchmark",
   "public_case_file_sha256": "39420bc1e51d2340fb6448b4f2c4bd96a6935794d2741cd9ec6e1aaf3fe04462",
   "limitations": [
@@ -171,6 +171,94 @@
           },
           "usage_coverage": "instrumented_background_calls_only",
           "context": null
+        }
+      ],
+      "configured_limits": {
+        "route_qps": 1.0,
+        "poi_qps": 3.0,
+        "metadata_qps": 1.0,
+        "planning_max_running": 2
+      }
+    },
+    {
+      "source_label": "load-20261026-231522.json",
+      "source_sha256_raw_bytes": "f241d22b92dbe3f6b8b7e2bc187ad50ae1ad285ae84b0acb60210a31d4640903",
+      "observations": [
+        {
+          "case_id": "demo-hz-parks-1d",
+          "status": "completed",
+          "cache_policy": "isolated_cache_initial_wave",
+          "measurements": {
+            "seconds": 21.81,
+            "first_progress_seconds": 0.89,
+            "model_calls": 5,
+            "prompt_tokens": 23541,
+            "completion_tokens": 1790,
+            "model_seconds": 14.72,
+            "rule_errors": 0,
+            "rule_warnings": 0,
+            "nested_attraction_groups": 0
+          },
+          "checks": {
+            "schedule_passed": true,
+            "reference_checks_passed": true,
+            "official_hours_verified": false,
+            "booking_availability_verified": false
+          },
+          "routes": {
+            "verified": 4,
+            "total": 4
+          },
+          "phases": {
+            "planning": 21.734,
+            "pricing": 0.016,
+            "saving": 0.0
+          },
+          "provider_events": {
+            "amap_poi_permit_wait_seconds": 1.624,
+            "amap_poi_http_attempts": 8,
+            "amap_metadata_permit_wait_seconds": 0.968,
+            "amap_metadata_http_attempts": 2,
+            "amap_metadata_http_seconds": 0.11,
+            "amap_poi_http_seconds": 1.282,
+            "amap_route_permit_wait_seconds": 6.047,
+            "amap_route_http_attempts": 4,
+            "amap_route_http_seconds": 0.345,
+            "route_memory_hits": 4
+          },
+          "usage_coverage": "instrumented_background_calls_only",
+          "context": {
+            "git_revision": "072b2e2a32a6ea8839aa069f2dbae7534b29a39b",
+            "source_dirty": true,
+            "backend_source_sha256": "d8b3238dc401167c29f6cfc02a2c146c6ee635e30da3e078c077e5c6f7a72b7c",
+            "backend_source_algorithm": "sha256-path-lf-v1",
+            "source_matches_at_finish": true,
+            "case_file_sha256": "39420bc1e51d2340fb6448b4f2c4bd96a6935794d2741cd9ec6e1aaf3fe04462",
+            "started_at": "2026-10-26T15:15:22.587027+00:00",
+            "finished_at": "2026-10-26T15:15:44.605925+00:00",
+            "engine": "agent",
+            "python": "3.12.3",
+            "system": "Windows",
+            "dependencies": {
+              "openai": "2.38.0",
+              "langgraph": "1.2.2",
+              "langchain-core": "1.4.0",
+              "langchain-openai": "1.2.2",
+              "langchain-mcp-adapters": "0.2.2",
+              "fastapi": "0.136.3",
+              "uvicorn": "0.48.0",
+              "pydantic": "2.13.4",
+              "pydantic-settings": "2.14.1",
+              "httpx": "0.28.1",
+              "aiohttp": "3.13.5",
+              "python-dotenv": "1.2.2",
+              "fastmcp": "2.14.7",
+              "uv": "0.11.16",
+              "ortools": "9.15.6755",
+              "langgraph-checkpoint-sqlite": "3.1.1"
+            },
+            "model_identity_included": false
+          }
         }
       ],
       "configured_limits": {

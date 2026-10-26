@@ -78,6 +78,8 @@ class TicketQuery(BaseModel):
     day_date: str = Field(pattern=r'^\d{4}-\d{2}-\d{2}$')
     item_id: str = Field(min_length=1, max_length=200)
     visit_date: date
+    background: bool = False
+    retry: bool = False
 
 
 class EntryTiming(ValidateTrip):
@@ -314,9 +316,7 @@ def read_trip(trip_id: str, owner=Depends(owner_token), repo=Depends(repository)
     return result
 
 
-@router.post('/{trip_id}/ticket-query', summary='按需查询美团门票与跳转链接，不下单')
-async def ticket_query(trip_id: str, body: TicketQuery, owner=Depends(owner_token), repo=Depends(repository)):
-    from ...services.meituan_travel import query_travel, MeituanError
+async def _ticket_context(trip_id, body, owner, repo):
     current = await run_in_threadpool(invoke, lambda: repo.read(owner, trip_id))
     if current['version'] != body.base_version:
         raise HTTPException(409, '行程已更新，请重新打开景点后查询')
@@ -329,19 +329,36 @@ async def ticket_query(trip_id: str, body: TicketQuery, owner=Depends(owner_toke
     if not place:
         raise HTTPException(404, '该景点已不在当前行程中，请重新打开后查询')
     city, name = current['plan']['city'], place['name']
-    query = (f'查询{body.visit_date.isoformat()}参观{city}{name}的门票商品与价格，供用户先比较再跳转预订。'
-             '优先逐项提供对应景点的具体商品：商品原名、原始价格及计价单位、数量条件、包含与不包含内容、'
-             '适用人群和可打开的商品购票链接。每个商品使用独立的Markdown链接，金额与条件保持供给原文。'
-             '区分普通门票、联票和讲解套餐，不以讲解服务冒充门票。'
-             '若只能提供景点入口或政策票价，请明确标为参考，不冒充实时商品报价；'
-             '无法核实的价格或余票请说明，不估算、不补造，不用其他景点替代。仅查询，不下单，不支付。')
+    query = (f'{city}{name}，{body.visit_date.isoformat()}参观。返回最多3个门票商品，'
+             '每项仅给原名、原价及单位、适用人群、包含/不含门票、Markdown购票链接。'
+             '无商品则给对应景点入口；政策价标参考，未知价格不猜。不要攻略或长篇介绍。仅查询，不下单。')
+    return city, query, {'version': current['version'], 'item_id': body.item_id,
+                         'name': name, 'visit_date': body.visit_date.isoformat()}
+
+
+@router.post('/{trip_id}/ticket-query', summary='按需查询美团门票与跳转链接，不下单')
+async def ticket_query(trip_id: str, body: TicketQuery, owner=Depends(owner_token), repo=Depends(repository)):
+    from ...services.meituan_travel import query_travel, start_query, retry_query, MeituanError
+    city, query, context = await _ticket_context(trip_id, body, owner, repo)
     try:
-        result = await query_travel(city, query)
+        result = (retry_query if body.retry else start_query)(city, query) if body.background else await query_travel(city, query)
     except MeituanError as error:
         raise HTTPException(error.status, str(error), headers={'Retry-After': '60'} if error.status == 429 else None) from None
     # Do not attach results to plan facts, prices, bookings or saved versions.
-    return {**result, 'version': current['version'], 'item_id': body.item_id,
-            'name': name, 'visit_date': body.visit_date.isoformat()}
+    return {**result, **context}
+
+
+@router.get('/{trip_id}/ticket-query', summary='读取后台门票查询状态，不重复请求供应商')
+async def ticket_query_status(trip_id: str, base_version: int = Query(ge=1), day_date: str = Query(pattern=r'^\d{4}-\d{2}-\d{2}$'),
+                              item_id: str = Query(min_length=1, max_length=200), visit_date: date = Query(),
+                              owner=Depends(owner_token), repo=Depends(repository)):
+    from ...services.meituan_travel import query_status, MeituanError
+    body = TicketQuery(base_version=base_version, day_date=day_date, item_id=item_id, visit_date=visit_date)
+    city, query, context = await _ticket_context(trip_id, body, owner, repo)
+    try:
+        return {**query_status(city, query), **context}
+    except MeituanError as error:
+        raise HTTPException(error.status, str(error), headers={'Retry-After': '60'} if error.status == 429 else None) from None
 
 
 @router.get('/{trip_id}/admission-guide', summary='读取已核实的官方预约摘要，不查询余票')

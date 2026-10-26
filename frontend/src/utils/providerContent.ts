@@ -44,6 +44,7 @@ export interface TicketOffer {
   title: string
   url: string
   titlePrice: string | null
+  priceLabel?: string
   priceNote: string | null
   excludesAdmission: boolean
   details: string[]
@@ -75,7 +76,30 @@ export function ticketOffers(content: string): TicketOffer[] {
     offers.push({ title, url, titlePrice: price?.[1] || null, priceNote,
       excludesAdmission: /不含(?:景区)?(?:大)?门票/.test(label), details })
   })
+  // Some supplier replies use labelled fields and a generic "购票链接" label.
+  // Keep each blank-line block independent; never join a price to another product.
+  for (const block of content.split(/\n\s*\n/)) {
+    const tokens = providerTokens(block).filter(token => token.kind === 'link' && token.url)
+    if (tokens.length !== 1 || offers.some(offer => offer.url === tokens[0].url)) continue
+    const rows = block.split('\n').map(line => line.replace(/\*\*/g, '').trim())
+    const priceRow = rows.find(line => /^(?:原价|价格|售价|票价)[：:]\s*[¥￥]?\s*\d/.test(line))
+    const inclusion = rows.find(line => /^(?:包含内容|包含|不含内容|不含|费用包含|费用不含)[：:]/.test(line))
+    if (!priceRow || !inclusion || !/门票|联票|讲解|入园/.test(block)) continue
+    const titleRow = rows.find(line => /^(?:商品原名|商品名称|原名|名称)[：:]/.test(line))
+    const audience = rows.find(line => /^适用人群[：:]/.test(line))
+    const title = titleRow?.replace(/^[^：:]+[：:]\s*/, '') || '平台门票方案'
+    const detailRows = rows.filter(line => /^(?:包含内容|包含|不含内容|不含|费用包含|费用不含|适用人群|数量条件)[：:]/.test(line)).slice(0, 4)
+    offers.push({ title: title + (!titleRow && audience ? ` · ${audience.replace(/^适用人群[：:]\s*/, '').split(/[（(]/)[0].trim()}` : ''),
+      url: tokens[0].url!, titlePrice: priceRow.replace(/^[^：:]+[：:]\s*/, ''),
+      priceLabel: priceRow.startsWith('原价') ? '原价（平台返回）' : '平台标价', priceNote: null,
+      excludesAdmission: /不含(?:景区)?(?:大)?门票/.test(block), details: detailRows })
+  }
   return offers
+}
+
+export function ticketAvailabilityNotes(content: string): string[] {
+  return [...new Set(content.split(/(?<=[。！？\n])/u).map(line => line.trim()).filter(line =>
+    /最早.{0,12}(?:可订|预订)|(?:当天|所选日期).{0,15}(?:无法|不可|售罄)|可能无法预订|无可订|已售罄/.test(line)))].slice(0, 2)
 }
 
 export interface TicketPriceReference { title: string; price: string; condition: string }

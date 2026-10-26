@@ -52,7 +52,7 @@ def request_group(method, path):
         }
     ):
         return 'interactive'
-    if method == 'GET' and path in {'/api/trips/{trip_id}/weather', '/api/trips/{trip_id}/prep'}:
+    if method == 'GET' and path in {'/api/trips/{trip_id}/weather', '/api/trips/{trip_id}/prep', '/api/trips/{trip_id}/ticket-query'}:
         return 'lookup'
     return None
 

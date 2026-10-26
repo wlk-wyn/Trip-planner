@@ -2,22 +2,21 @@
   <a-modal :open="open" :footer="null" :width="760" :closable="!panelWorking" :mask-closable="!panelWorking" :keyboard="!panelWorking" wrap-class-name="ticket-modal-wrap" :style="{ top: '32px' }" @cancel="emit('close')">
     <template #title><div class="ticket-heading"><span>门票与预约</span><h2>{{ name }}</h2></div></template>
     <div class="ticket-query">
-      <form class="query-bar" @submit.prevent="search">
+      <form class="query-bar" @submit.prevent="search(true)">
         <label for="ticket-visit-date"><span>参观日期</span><input id="ticket-visit-date" v-model="visitDate" type="date" :min="today" :disabled="loading || panelWorking" required /></label>
         <button class="query-button" type="submit" :disabled="loading || panelWorking || !visitDate || visitDate < today">{{ loading ? '正在查询价格…' : result ? '更新价格' : '查询票种与价格' }}<span v-if="!loading" aria-hidden="true">↻</span></button>
       </form>
       <p v-if="visitDate !== dayDate" class="date-note">仅查询此日期的商品，不更改原行程。</p>
       <div class="ticket-scroll">
-        <OfficialAdmissionPanel :trip-id="tripId" :version="version" :day-date="dayDate" :item-id="itemId" :visit-date="visitDate" />
-        <EntryTimingPanel :trip-id="tripId" :version="version" :day-date="dayDate" :item-id="itemId" :visit-date="visitDate" :fixed-time="fixedTime" :entry-window="entryWindow" :disabled="disabled || bookingWorking" @saved="trip => emit('saved', trip)" @working="value => entryWorking = value" />
-        <TicketBookingPanel :trip-id="tripId" :version="version" :day-date="dayDate" :item-id="itemId" :visit-date="visitDate" :bookings="bookings || []" :fixed-time="fixedTime" :entry-window="entryWindow" :disabled="disabled || entryWorking" @saved="trip => emit('saved', trip)" @working="value => bookingWorking = value" />
+        <section v-if="officialReference" class="saved-price" aria-label="已保存的官方票价参考"><strong>{{ officialReference.stale ? '历史官网票价参考' : '官网票价参考' }} · ¥{{ officialReference.amount }}/人</strong><p>{{ officialReference.scope }}。原按 {{ visitDate }} 作规划参考，{{ officialReference.checkedOn }} 查询；{{ officialReference.stale ? '记录超过24小时，请复核。' : '' }}非实时商品报价，不代表余票。</p></section>
         <div v-if="loading" class="query-loading" role="status">
           <div class="section-heading"><h3>正在读取票种与价格</h3><span>美团</span></div>
           <div v-for="i in 2" :key="i" class="offer-skeleton" aria-hidden="true"><span></span><span></span><span></span></div>
-          <p>查询可能需要 1—2 分钟，可以关闭窗口继续查看行程。</p>
+          <p>后台查询中 · 已等待 {{ elapsed }} 秒。官方须知可先阅读；关闭窗口不会重复发起查询。</p>
         </div>
-        <div v-else-if="error" role="alert" class="query-error"><strong>这次没有查到结果</strong><p>{{ error }}</p><button type="button" @click="search">再试一次 ↗</button></div>
+        <div v-else-if="error" role="alert" class="query-error"><strong>这次没有查到结果</strong><p>{{ error }}</p><button type="button" @click="search(true)">再试一次 ↗</button></div>
         <template v-else-if="result">
+          <div v-if="availabilityNotes.length" class="query-error" role="note"><strong>日期与可订限制</strong><p v-for="(note, index) in availabilityNotes" :key="index"><ProviderText :content="note" /></p></div>
           <div class="section-heading"><h3>{{ offers.length ? '门票与套餐' : referencePrices.length ? '门票价格参考' : '平台入口' }}<span v-if="offers.length" class="offer-count">{{ offers.length }}</span></h3><span>美团 · {{ result.cached ? '最近查询' : '更新于' }} {{ queryTime }}</span></div>
           <div v-if="!offers.length && referencePrices.length" class="reference-prices" aria-label="平台票价参考">
             <p>平台提供的政策价格，按季节或票种分列，非实时可购报价。</p>
@@ -25,7 +24,7 @@
           </div>
           <div v-if="offers.length" class="offer-list" aria-label="美团门票商品">
             <article v-for="(offer, index) in offers" :key="`${index}:${offer.url}`" class="ticket-offer">
-              <div class="offer-main"><div class="offer-title"><span v-if="offer.excludesAdmission" class="service-tag">不含门票</span><h4>{{ offer.title }}</h4></div><div v-if="offer.titlePrice" class="offer-price"><small>商品标题标价</small><strong>{{ offer.titlePrice }}</strong></div></div>
+              <div class="offer-main"><div class="offer-title"><span v-if="offer.excludesAdmission" class="service-tag">不含门票</span><h4>{{ offer.title }}</h4></div><div v-if="offer.titlePrice" class="offer-price"><small>{{ offer.priceLabel || '商品标题标价' }}</small><strong>{{ offer.titlePrice }}</strong></div></div>
               <ul v-if="offer.details.length" class="offer-details"><li v-for="(detail, detailIndex) in offer.details" :key="detailIndex"><ProviderText :content="detail" /></li></ul>
               <div class="offer-bottom"><div class="price-note"><ProviderText v-if="offer.priceNote" :content="offer.priceNote" /><span v-else>票种与适用条件请在商品页核对</span></div><a class="offer-link" :href="offer.url" target="_blank" rel="noopener noreferrer">去美团预订 <span aria-hidden="true">↗</span></a></div>
             </article>
@@ -36,6 +35,9 @@
           <details class="full-reply"><summary>查看票种、优惠与平台完整说明 <span aria-hidden="true">＋</span></summary><div><ProviderText :content="result.content" /></div></details>
         </template>
         <div v-else class="query-empty"><svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M9 13h30v8a4 4 0 0 0 0 8v8H9v-8a4 4 0 0 0 0-8v-8Z"/><path d="M29 14v5m0 5v4m0 5v3"/></svg><h3>为这一天，选好入场方式。</h3><p>选择参观日期，查看门票、套票与讲解服务。</p></div>
+        <details class="ticket-policy"><summary>官方预约与入场须知</summary><OfficialAdmissionPanel :trip-id="tripId" :version="version" :day-date="dayDate" :item-id="itemId" :visit-date="visitDate" /></details>
+        <EntryTimingPanel :trip-id="tripId" :version="version" :day-date="dayDate" :item-id="itemId" :visit-date="visitDate" :fixed-time="fixedTime" :entry-window="entryWindow" :disabled="disabled || bookingWorking" @saved="trip => emit('saved', trip)" @working="value => entryWorking = value" />
+        <TicketBookingPanel :trip-id="tripId" :version="version" :day-date="dayDate" :item-id="itemId" :visit-date="visitDate" :bookings="bookings || []" :fixed-time="fixedTime" :entry-window="entryWindow" :disabled="disabled || entryWorking" @saved="trip => emit('saved', trip)" @working="value => bookingWorking = value" />
       </div>
       <footer class="ticket-footer"><span class="footer-dot" aria-hidden="true"></span>在美团确认票种、余票与最终价格；查询不代表预约成功。</footer>
     </div>
@@ -43,14 +45,16 @@
 </template>
 <script setup lang="ts">
 import { computed, ref, watch, onUnmounted } from 'vue'
-import { queryTickets, type TicketQueryResult } from '@/services/trips'
-import { providerTokens, ticketOffers, ticketPriceReferences } from '@/utils/providerContent'
+import { queryTickets, readTicketQuery, type TicketQueryResult } from '@/services/trips'
+import { awaitTicketQuery } from '@/utils/ticketQuery'
+import { officialTicketReference } from '@/utils/factDescription'
+import { providerTokens, ticketOffers, ticketPriceReferences, ticketAvailabilityNotes } from '@/utils/providerContent'
 import ProviderText from './ProviderText.vue'
 import OfficialAdmissionPanel from './OfficialAdmissionPanel.vue'
 import EntryTimingPanel from './EntryTimingPanel.vue'
 import TicketBookingPanel from './TicketBookingPanel.vue'
-import type { SavedTrip, TicketBooking } from '@/types'
-const props = defineProps<{ open: boolean; tripId: string; version: number; dayDate: string; itemId: string; name: string; fixedTime?: string | null; entryWindow?: { start: string; end: string } | null; bookings?: TicketBooking[]; disabled?: boolean }>()
+import type { SavedTrip, TicketBooking, Attraction } from '@/types'
+const props = defineProps<{ open: boolean; tripId: string; version: number; dayDate: string; itemId: string; name: string; fixedTime?: string | null; entryWindow?: { start: string; end: string } | null; bookings?: TicketBooking[]; disabled?: boolean; place?: Attraction }>()
 const emit = defineEmits<{ close: []; saved: [trip: SavedTrip] }>()
 const entryWorking = ref(false)
 const bookingWorking = ref(false)
@@ -58,9 +62,12 @@ const panelWorking = computed(() => entryWorking.value || bookingWorking.value)
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
 const visitDate = ref('')
 const loading = ref(false)
+const elapsed = ref(0)
+const officialReference = computed(() => officialTicketReference(props.place, visitDate.value))
 const error = ref('')
 const result = ref<TicketQueryResult | null>(null)
 const offers = computed(() => ticketOffers(result.value?.content || ''))
+const availabilityNotes = computed(() => ticketAvailabilityNotes(result.value?.content || ''))
 const referencePrices = computed(() => ticketPriceReferences(result.value?.content || ''))
 const moreLinks = computed(() => {
   const offerUrls = new Set(offers.value.map(offer => offer.url))
@@ -79,13 +86,15 @@ watch(() => [props.open, props.tripId, props.version, props.dayDate, props.itemI
   if (props.open) void search()
 }, { immediate: true })
 watch(visitDate, () => { result.value = null; error.value = '' })
-async function search() {
+async function search(retry = false) {
   if (loading.value || panelWorking.value || !props.open || !props.tripId || !props.itemId || !visitDate.value || visitDate.value < today) return
   const request = ++generation
-  loading.value = true; error.value = ''; result.value = null
+  loading.value = true; elapsed.value = 0; error.value = ''; result.value = null
   try {
-    const response = await queryTickets(props.tripId, props.version, props.dayDate, props.itemId, visitDate.value)
-    if (request !== generation) return
+    const args = [props.tripId, props.version, props.dayDate, props.itemId, visitDate.value] as const
+    const response = await awaitTicketQuery(() => queryTickets(...args, retry), () => readTicketQuery(...args),
+      () => request === generation && props.open, seconds => { elapsed.value = seconds })
+    if (!response || request !== generation) return
     if (response.version !== props.version || response.item_id !== props.itemId || response.visit_date !== visitDate.value) throw new Error('行程或查询日期已变化，请重新查询')
     result.value = response
   } catch (e: any) { if (request === generation) error.value = e.message || '查询失败，请稍后重试' }
@@ -94,6 +103,8 @@ async function search() {
 </script>
 <style scoped>
 .ticket-query { color: var(--color-text); }
+.saved-price{border:1px solid var(--color-border);border-radius:14px;background:var(--color-subtle);padding:16px 18px;margin-bottom:22px;font-size:14px}.saved-price p{font-size:11px;line-height:1.8;color:var(--color-muted);margin:8px 0 0}
+.ticket-policy{margin-top:22px;border-top:1px solid var(--color-border)}.ticket-policy>summary{min-height:48px;display:flex;align-items:center;cursor:pointer;font-size:13px;font-weight:500}.ticket-policy>summary:focus-visible{outline:2px solid var(--travel-accent,#0071e3);outline-offset:2px}
 .ticket-heading > span { display: block; color: var(--color-muted); font-size: 11px; font-weight: 400; letter-spacing: .08em; margin-bottom: 7px; }
 .ticket-heading h2 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -.04em; line-height: 1.3; overflow-wrap: anywhere; }
 .query-bar { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin: 0; padding: 20px 30px; }

@@ -169,15 +169,16 @@ async def _generate(request, run_id, progress):
 
 
 async def _estimate_tickets(plan,progress):
-    from ..agents.langgraph_planner import get_langgraph_planner
-    from .place_facts import fill_ticket_prices
+    from .official_tickets import refresh_official_tickets
     try:
-        await progress("查询门票参考与补充估算")
-        await fill_ticket_prices(plan,get_langgraph_planner().fast_llm)
+        await progress("读取官方门票参考，其余价格保留待核实")
+        # A completed route must not wait for another model call that only guesses prices.
+        async with asyncio.timeout(2):
+            await refresh_official_tickets(plan)
     except asyncio.CancelledError:
         raise
     except Exception as exc:
-        print(f"⚠️ 门票估算失败：{exc}")
+        print(f"⚠️ 官方门票参考暂未补齐：{type(exc).__name__}")
 
 
 async def execute_create(repo,owner,run_id,payload,progress,lease_token):

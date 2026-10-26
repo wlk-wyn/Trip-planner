@@ -1,4 +1,4 @@
-import type { FactEvidence, FactState } from '@/types'
+import type { Attraction, FactEvidence, FactState } from '@/types'
 
 export function factDescription(fact?: FactState): string {
   if (!fact || fact.status === 'missing') return '暂无信息'
@@ -22,4 +22,16 @@ export function officialSourceUrl(fact?: FactState): string | null {
 
 export function officialPriceNeedsUpdate(evidence: FactEvidence | null | undefined, visitDate?: string): boolean {
   return evidence?.source === 'official' && (!visitDate || evidence.applies_on !== visitDate)
+}
+
+export function officialTicketReference(place: Attraction | undefined, visitDate: string, now = Date.now()) {
+  const evidence = place?.price_evidence
+  const stamp = evidence?.recorded_at ? Date.parse(evidence.recorded_at) : NaN
+  const age = now - stamp
+  if (evidence?.source !== 'official' || evidence.applies_on !== visitDate || evidence.poi_id !== place?.poi_id ||
+      !evidence.scope || !evidence.document_hash || !officialUrls.has(evidence.source_url || '') ||
+      place.cost_status !== 'estimated' || !place.cost_source?.startsWith('官网') ||
+      typeof place.ticket_price !== 'number' || !Number.isFinite(place.ticket_price) || place.ticket_price < 0 ||
+      !Number.isFinite(age) || age < 0) return null
+  return { amount: place.ticket_price, scope: evidence.scope, checkedOn: new Date(stamp).toLocaleDateString('zh-CN'), stale: age >= 86400000 }
 }

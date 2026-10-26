@@ -104,6 +104,42 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(client.call_count,1)
 
 
+    async def test_background_start_and_poll_do_not_hold_a_request_or_duplicate_work(self):
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def fetch(*_):
+            entered.set(); await release.wait()
+            return {'content':'公开商品','source':'meituan','queried_at':'2026-10-26T00:00:00Z','cached':False}
+        with patch.object(service,'_fetch',side_effect=fetch) as upstream:
+            self.assertEqual(service.start_query('北京','公开查询')['status'],'pending')
+            await entered.wait()
+            for _ in range(3):
+                self.assertEqual(service.query_status('北京','公开查询')['status'],'pending')
+                self.assertEqual(service.start_query('北京','公开查询')['status'],'pending')
+            self.assertEqual(upstream.call_count,1)
+            release.set(); await asyncio.gather(*list(service._inflight.values()))
+            self.assertEqual(service.query_status('北京','公开查询')['status'],'completed')
+            self.assertTrue(service.start_query('北京','公开查询')['cached'])
+
+    async def test_background_failure_waits_for_explicit_retry_and_capacity_is_bounded(self):
+        result={'content':'公开商品','source':'meituan','queried_at':'2026-10-26T00:00:00Z','cached':False}
+        with patch.object(service,'_fetch',new=AsyncMock(side_effect=[service.MeituanError(504,'超时'),result])) as upstream:
+            service.start_query('北京','查询')
+            await asyncio.gather(*list(service._inflight.values()),return_exceptions=True)
+            await asyncio.sleep(0)
+            for _ in range(2):
+                with self.assertRaises(service.MeituanError): service.query_status('北京','查询')
+            self.assertEqual(upstream.await_count,1)
+            service.retry_query('北京','查询')
+            await asyncio.gather(*list(service._inflight.values()))
+            self.assertEqual(upstream.await_count,2)
+        release=asyncio.Event()
+        async def waiting(*_): await release.wait(); return result
+        with patch.object(service,'_fetch',side_effect=waiting):
+            service.start_query('北京','一'); service.start_query('北京','二')
+            with self.assertRaises(service.MeituanError) as error: service.start_query('北京','三')
+            self.assertEqual(error.exception.status,429)
+
+
 class TicketApiTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.folder = tempfile.TemporaryDirectory()
@@ -161,3 +197,25 @@ class TicketApiTests(unittest.IsolatedAsyncioTestCase):
             response=await self.client.post(url+'/ticket-query',json={**self.body,'item_id':item_id})
         self.assertEqual(response.status_code,200)
         self.assertEqual(self.repo.read(self.owner,legacy['id'])['plan'],PLAN)
+
+    async def test_background_api_returns_before_supplier_and_polling_rechecks_owner_and_version(self):
+        entered,release=asyncio.Event(),asyncio.Event()
+        async def fetch(*_):
+            entered.set();await release.wait()
+            return {'content':'公开商品','source':'meituan','queried_at':'2026-10-26T00:00:00Z','cached':False}
+        with patch.object(service,'get_settings',return_value=SimpleNamespace(meituan_travel_token=SecretStr('synthetic-secret'))),patch.object(service,'_fetch',side_effect=fetch) as upstream:
+            try:
+                response=await asyncio.wait_for(self.client.post(self.url,json={**self.body,'background':True}),1)
+                self.assertEqual(response.json()['status'],'pending')
+                await entered.wait()
+                self.assertEqual((await self.client.get(self.url,params=self.body)).json()['status'],'pending')
+                self.assertEqual((await self.client.get(self.url,params={**self.body,'base_version':2})).status_code,409)
+                other=await self.client.get(self.url,params=self.body,headers={'X-Trip-Owner':'2fa9fe7d-3432-4cd7-ab80-7e7c290e160a'})
+                self.assertEqual(other.status_code,404)
+                release.set();await asyncio.gather(*list(service._inflight.values()))
+                self.assertEqual((await self.client.get(self.url,params=self.body)).json()['content'],'公开商品')
+                self.assertEqual(upstream.call_count,1)
+                self.assertEqual(self.original,self.repo.read(self.owner,self.trip['id']))
+                self.assertEqual(request_group('GET','/api/trips/{trip_id}/ticket-query'),'lookup')
+            finally:
+                await service.close_queries();service._cache.clear()
