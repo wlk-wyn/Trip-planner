@@ -47,6 +47,8 @@
       <div><strong>{{ activeRun.status === 'queued' ? '任务正在排队' : activeRun.kind === 'optimize' ? '正在优化当天路线' : '旅行助手正在处理' }}</strong><p>{{ runConnectionIssue || activeRun.stage }} · <span aria-live="off">{{ runElapsed }} 秒</span><span v-if="activeRun.queries"> · 已检查 {{ activeRun.queries }} 条候选路段</span></p><small>{{ activeRun.status === 'queued' ? '等待时间已计入耗时；可以取消任务，或稍后回来查看。' : '可以切换日期或刷新页面，回来后继续查看进度。' }}</small></div>
       <a-button size="small" @click="cancelCurrentRun">取消任务</a-button>
     </section>
+    <EditPreview v-if="editMode || diyMode" :before="originalPlan" :after="tripPlan" />
+    <RunSummary v-if="activeRun && !editMode && !diyMode" :run="activeRun" />
     <p v-if="loadError" role="alert" class="persistence-error">{{ loadError }}</p>
     <div v-if="tripPlan && savedId && checksState !== 'ready'" class="checks-feedback" role="status" aria-live="polite">
       <span>{{ checksState === 'error' ? '行程检查暂时不可用，费用与风险提示尚未更新。' : '正在检查当前行程的费用与出行安排…' }}</span>
@@ -428,6 +430,9 @@
 
 <script setup lang="ts">
 import { dayGatePoints, endpointCoordinates } from '@/utils/routingPoints'
+import RunSummary from '@/components/RunSummary.vue'
+import EditPreview from '@/components/EditPreview.vue'
+import { arrangementChangedDates } from '@/utils/editPreview'
 import { readApiJson } from '@/utils/httpResponse'
 import { forecastDisplay } from '@/utils/forecast'
 import type { PlanningRun, WeatherAdvice, WeatherCandidate, PlanIssue, TripPrep, StatusItem, FixProposal } from '@/types'
@@ -835,7 +840,7 @@ async function reconnectRun() {
     const pending = localStorage.getItem(pendingRunKey())
     const runs = await listRuns(savedId.value)
     const run = runs.find(item => item.id === pending) || runs.find(item => ['queued', 'running'].includes(item.status))
-    if (!run) { localStorage.removeItem(pendingRunKey()); return }
+    if (!run) { activeRun.value = runs.find(item => item.metrics) || null; localStorage.removeItem(pendingRunKey()); return }
     if (run.kind === 'chat') chatLoading.value = true
     else saving.value = true
     const result = await awaitRun(run)
@@ -1183,12 +1188,6 @@ const onTabDrop = (event: DragEvent, index: number) => {
   event.preventDefault()
   const { day, index: itemIdx } = JSON.parse(raw) as { day: number; index: number }
   moveVisit(day, itemIdx, index)
-}
-/** Days whose visits were added, removed or reordered relative to the saved plan. */
-function arrangementChangedDates(before: TripPlan | null, after: TripPlan | null) {
-  if (!before || !after) return []
-  const signature = (day: TripPlan['days'][number]) => JSON.stringify([day.attractions.map(p => p.item_id), day.meals.map(p => p.item_id), day.hotel?.item_id || ''])
-  return after.days.filter((day, i) => before.days[i] && signature(day) !== signature(before.days[i])).map(day => day.date)
 }
 async function afterSaveOptimize(dates: string[]) {
   if (!autoOptimize.value || !dates.length) return

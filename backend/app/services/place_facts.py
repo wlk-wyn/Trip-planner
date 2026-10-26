@@ -54,7 +54,8 @@ async def estimate_ticket_prices(plan, llm) -> int:
     if not targets:
         return 0
     items = [{"id": key, "name": a.name, "category": (a.category or "")[:30]} for key, a in targets.items()]
-    response = await llm.ainvoke([SystemMessage(content=TICKET_SYSTEM),
+    from .observability import call_model
+    response = await call_model(llm, [SystemMessage(content=TICKET_SYSTEM),
                                   HumanMessage(content=f"城市：{plan.city}\n景点：{json.dumps(items, ensure_ascii=False)}")])
     text = response.content if isinstance(response.content, str) else str(response.content)
     start = text.find("{")

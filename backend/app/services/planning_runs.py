@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 from ..models.schemas import TripPlan, TripRequest
 from .trip_repository import TripRepository, VersionConflict
+from .observability import usage_scope, usage_snapshot, phase_scope
 from .run_leases import RunLeaseLost, claim, renew, release, owned_update, require_lease
 from .queue_admission import require_capacity
 from ..config import get_settings
@@ -77,6 +78,11 @@ def read_run(repo, owner, run_id):
         row = db.execute("SELECT * FROM planning_runs WHERE id=? AND owner=?",(run_id,owner)).fetchone()
     if not row: raise KeyError(run_id)
     result=dict(row)
+    try:
+        metrics = json.loads(result['metrics']) if result.get('metrics') else None
+        result['metrics'] = metrics if isinstance(metrics, dict) and metrics.get('attempt') == row['attempt_count'] else None
+    except (ValueError, TypeError):
+        result['metrics'] = None
     result.pop("owner"); result.pop("payload")
     for field in ('lease_token', 'lease_until', 'attempt_count'):
         result.pop(field, None)
@@ -182,10 +188,12 @@ async def execute_create(repo,owner,run_id,payload,progress,lease_token):
         plan=TripPlan.model_validate(payload["prepared"]["plan"]); extra=payload["prepared"]["extra"]
     else:
         await progress("理解需求并核实地点")
-        plan=await _generate(request,run_id,progress)
+        with phase_scope('planning'):
+            plan=await _generate(request,run_id,progress)
         from .visit_advice import normalize_generated_advice
         normalize_generated_advice(plan)
-        await _estimate_tickets(plan,progress)
+        with phase_scope('pricing'):
+            await _estimate_tickets(plan,progress)
         extra={}
     from .plan_quality import evaluate_plan
     extra['quality'] = evaluate_plan(plan, request)
@@ -193,7 +201,8 @@ async def execute_create(repo,owner,run_id,payload,progress,lease_token):
         payload["prepared"]={"plan":plan.model_dump(),"extra":extra}
         await database_call(owned_update, repo, owner, run_id, lease_token, {'payload':json.dumps(payload,ensure_ascii=False)})
     await progress("保存旅行")
-    await database_call(repo.create,owner,request.model_dump(),plan.model_dump(),[],run_id,extra,lease_token=lease_token)
+    with phase_scope('saving'):
+        await database_call(repo.create,owner,request.model_dump(),plan.model_dump(),[],run_id,extra,lease_token=lease_token,run_metrics=usage_snapshot)
 
 
 def combine_outcomes(outcomes):
@@ -281,10 +290,16 @@ async def _execute_claimed(repo,owner,run_id,lease_token):
     with repo.connect() as db:
         row=db.execute("SELECT * FROM planning_runs WHERE id=? AND owner=?",(run_id,owner)).fetchone()
     require_lease(row, lease_token)
+    queue_seconds = max(0, (datetime.now(timezone.utc)-datetime.fromisoformat(row['created_at'])).total_seconds()) if row['attempt_count'] == 1 else None
+    with usage_scope(attempt=row['attempt_count'], queue_seconds=queue_seconds, merge_parent=True):
+        await _execute_observed(repo, owner, run_id, lease_token, row)
+
+
+async def _execute_observed(repo,owner,run_id,lease_token,row):
     payload=json.loads(row["payload"]); body=payload["body"]; current=payload.get("current")
     namespace_token = _checkpoint_namespace.set(f"{run_id}:attempt:{row['attempt_count']}")
     def write_progress(stage,queries):
-        owned_update(repo, owner, run_id, lease_token, {'stage':stage, 'queries':queries, 'updated_at':now()})
+        owned_update(repo, owner, run_id, lease_token, {'stage':stage, 'queries':queries, 'updated_at':now(), 'metrics':json.dumps(usage_snapshot())})
     progress_lock = asyncio.Lock()
     async def progress(stage,queries=0,total=0):
         # Cached route results can complete together. Serialize writes so a slow
@@ -313,14 +328,18 @@ async def _execute_claimed(repo,owner,run_id,lease_token):
                 if index is None: raise ValueError("指定日期不在行程中")
                 async def day_progress(stage,queries=0,total=0,label=f"第{index+1}天"):
                     await progress(f"{label}：{stage}" if len(dates)>1 else stage,queries,total)
-                plan.days[index], outcome=await optimize_day(plan.days[index],request,plan.city,progress=day_progress)
+                with phase_scope('planning'):
+                    plan.days[index], outcome=await optimize_day(plan.days[index],request,plan.city,progress=day_progress)
                 outcomes.append({**outcome,"date":target,"day_index":index})
             extra={"optimization":combine_outcomes(outcomes)}
         else:
             from ..agents.travel_agent import get_travel_agent
             await progress("理解需求并核实地点")
-            plan,reply,changed,actions=await get_travel_agent().run(request,plan,body["message"],current["chat"],run_id=_checkpoint_namespace.get(),progress=progress)
-            if changed: await _estimate_tickets(plan,progress)
+            with phase_scope('planning'):
+                plan,reply,changed,actions=await get_travel_agent().run(request,plan,body["message"],current["chat"],run_id=_checkpoint_namespace.get(),progress=progress)
+            if changed:
+                with phase_scope('pricing'):
+                    await _estimate_tickets(plan,progress)
             extra={"reply":reply,"changed":changed,"actions":actions}
             history=[*current["chat"],{"role":"user","content":body["message"]},{"role":"assistant","content":reply,"changed":changed,"actions":actions}]
         from .plan_quality import evaluate_plan
@@ -329,7 +348,8 @@ async def _execute_claimed(repo,owner,run_id,lease_token):
         payload["prepared"]={"plan":plan.model_dump(),"extra":extra,"history":history}
         await database_call(owned_update,repo,owner,run_id,lease_token,{'payload':json.dumps(payload,ensure_ascii=False)})
         await progress("保存调整结果", read_run(repo,owner,run_id)["queries"])
-        await database_call(repo.commit,owner,current["id"],body["base_version"],plan.model_dump(),body["kind"],history,run_id=run_id,extra=extra,lease_token=lease_token)
+        with phase_scope('saving'):
+            await database_call(repo.commit,owner,current["id"],body["base_version"],plan.model_dump(),body["kind"],history,run_id=run_id,extra=extra,lease_token=lease_token,run_metrics=usage_snapshot)
     except asyncio.CancelledError:
         # Keep running/queued on process shutdown so startup can recover. Explicit
         # cancellation already marks the row cancelled before stopping the task.
@@ -342,7 +362,7 @@ async def _execute_claimed(repo,owner,run_id,lease_token):
         fallback="规划未能完成，请稍后重试，或减少旅行天数和参考内容。" if body["kind"]=="create" else "任务未完成，原行程保留。请稍后重试。"
         mapped=model_service_error(exc)
         error=str(exc) if isinstance(exc,(VersionConflict,ValueError)) else mapped[1] if mapped else fallback
-        owned_update(repo,owner,run_id,lease_token,{'status':status,'stage':'未完成','error':error[:500],'updated_at':now()})
+        owned_update(repo,owner,run_id,lease_token,{'status':status,'stage':'未完成','error':error[:500],'updated_at':now(),'metrics':json.dumps(usage_snapshot())})
     finally:
         _checkpoint_namespace.reset(namespace_token)
         notify(run_id)

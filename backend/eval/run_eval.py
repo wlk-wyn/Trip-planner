@@ -197,7 +197,7 @@ def case_request(case):
 
 async def run_one(case, repeat, timeout, repo, owner):
     from app.services import planning_runs as jobs
-    from app.services.observability import usage_scope
+    from app.services.observability import usage_scope, usage_snapshot
     request = case_request(case)
     run_id = str(uuid4())
     began, first_progress, stages = time.monotonic(), None, []
@@ -238,11 +238,15 @@ async def run_one(case, repeat, timeout, repo, owner):
             if not task.done():
                 jobs.cancel_run(repo, owner, run_id)
             await asyncio.gather(task, return_exceptions=True)
+        measured = usage_snapshot()['model']
         row.update(id=case["id"], repeat=repeat, seconds=round(time.monotonic()-began, 2), first_progress_seconds=first_progress,
+                   run_metrics=jobs.read_run(repo, owner, run_id).get('metrics'),
                    case_request=request.model_dump(), case_expect=case.get("expect", {}), timeout_seconds=timeout, cache_policy="reuse_existing_cache; cold/warm not classified",
-                   stages=stages, model_calls=usage["calls"], prompt_tokens=usage["prompt"], completion_tokens=usage["completion"],
+                   stages=stages, model_calls=usage["calls"], prompt_tokens=measured['input_tokens'], completion_tokens=measured['output_tokens'],
+                   reported_prompt_tokens=usage['prompt'], reported_completion_tokens=usage['completion'],
+                   usage_reported_calls=measured['input_tokens_reported_calls'],
                    model_seconds=round(usage['seconds'],2), provider_events={k:round(v,3) for k,v in usage['events'].items()},
-                   cache_hit_rate=round(usage["cached"]/usage["prompt"], 2) if usage["prompt"] else None,
+                   cache_hit_rate=round(usage["cached"]/usage["prompt"], 2) if usage['prompt'] and measured['input_tokens'] is not None and measured['cached_tokens'] is not None else None,
                    pipeline="persistent_create_with_prices_and_save")
     return row
 

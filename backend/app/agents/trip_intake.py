@@ -151,7 +151,8 @@ cost_evidence为对象，party_size、room_count、budget_amount、budget_basis�
             messages.append(HumanMessage(content=content) if turn.role == "user" else AIMessage(content=content))
     llm = get_langgraph_planner().fast_llm
     for attempt in range(2):
-        response = await llm.ainvoke(messages)
+        from ..services.observability import call_model
+        response = await call_model(llm, messages)
         content = response.content if isinstance(response.content, str) else str(response.content)
         start = content.find("{")
         try:

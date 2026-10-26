@@ -27,6 +27,7 @@ from ..models.schemas import TripRequest, TripPlan, Location, Meal
 from ..services.place_facts import apply_provider_facts, AMAP_MEAL_SOURCE, AMAP_HOTEL_SOURCE
 from ..services.restaurant_candidates import automatic_restaurant, suitable_restaurant
 from ..services.meal_service import meal_service
+from ..services.observability import call_model
 from ..services.amap_rest import get_forecast, search_pois, search_nearby_restaurants, hotel_candidates
 
 
@@ -198,7 +199,7 @@ class LangGraphTripPlanner:
         llm_with_tools = self.llm.bind_tools(self.tools) if self.tools else self.llm
 
         async def agent_node(state: SubState) -> dict:
-            response = await llm_with_tools.ainvoke(
+            response = await call_model(llm_with_tools,
                 [SystemMessage(content=system_prompt)] + state["messages"]
             )
             return {"messages": [response]}
@@ -345,7 +346,7 @@ class LangGraphTripPlanner:
             else:
                 query += f"\n💡 灵感模式: 参考风格,不直接用具体地点\n{ref}"
 
-        response = await self.llm.ainvoke([
+        response = await call_model(self.llm, [
             SystemMessage(content=PLANNER_SYSTEM),
             HumanMessage(content=query)
         ])

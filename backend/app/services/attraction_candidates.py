@@ -72,11 +72,10 @@ def select_candidates(pois, request=None, keyword=''):
     return kept, notes
 
 
-def overlap_issues(plan, request=None):
+def _overlapping_places(plan, request=None):
     from .fact_evidence import fact_state
     places = [(day, p) for day in plan.days for p in day.attractions]
     indexed = {p.poi_id: (day, p) for day, p in places if p.poi_id}
-    issues = []
     for day, child in places:
         state = fact_state(child, 'parent')
         if state['source'] != 'amap' or state['status'] != 'recent_reference':
@@ -90,9 +89,13 @@ def overlap_issues(plan, request=None):
         if not nearby_parent(a, b):
             continue
         protected = child.locked or child.has_time_constraint or explicit_choice({'name': child.name, 'poi_id': child.poi_id}, request)
-        issues.append(dict(code='nested_attraction', severity='info' if protected else 'warning', day_index=day.day_index,
-                           message=f'{child.name}登记属于{parent.name}，两者分别安排在第{day.day_index+1}天和第{parent_day.day_index+1}天；请合并游览范围或确认需要单独再访，避免重复计算游览和门票。'))
-    return issues
+        yield day, child, parent_day, parent, protected
+
+
+def overlap_issues(plan, request=None):
+    return [dict(code='nested_attraction', severity='info' if protected else 'warning', day_index=day.day_index,
+                 message=f'{child.name}登记属于{parent.name}，两者分别安排在第{day.day_index+1}天和第{parent_day.day_index+1}天；请合并游览范围或确认需要单独再访，避免重复计算游览和门票。')
+            for day, child, parent_day, parent, protected in _overlapping_places(plan, request)]
 
 
 def validate_initial_candidates(plan, request):
@@ -102,3 +105,12 @@ def validate_initial_candidates(plan, request):
         for place in day.attractions:
             if FACILITY.search(place.name) and not explicit_choice({'name': place.name, 'poi_id': place.poi_id}, request):
                 raise ValueError(f'{place.name}是配套设施候选，请选择真实游览主体；不能仅凭地图名称安排为独立景点')
+    # A same-day parent/child pair is not two independent main destinations.
+    # Only enforce this when the user explicitly asks for main/independent stops;
+    # retain named, required, locked visits and legitimate separate-day scopes.
+    text = request.free_text_input or ''
+    distinct = re.search(r'(?:最多|每天|每日).{0,8}(?:主体|独立)景点|(?:避免|不要|不).{0,10}重复.{0,10}(?:景点|园内|附属)', text)
+    if distinct:
+        for day, child, parent_day, parent, protected in _overlapping_places(plan, request):
+            if day.date == parent_day.date and not protected:
+                raise ValueError(f'{child.name}登记属于{parent.name}，同一天不能把两者计为两个独立主体景点；请选择一个主体或用已查询的其他地点替换，保留用户明确必去地点')

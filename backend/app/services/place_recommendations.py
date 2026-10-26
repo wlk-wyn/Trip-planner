@@ -48,7 +48,8 @@ async def recommend_places(city, kind, preference, context, anchor, excluded, ll
     ]
     model_with_tools = llm.bind_tools([search_more]) if callable(getattr(llm,"bind_tools",None)) else llm
     for turn in range(3):
-        response = await (model_with_tools if turn < 2 else llm).ainvoke(messages)
+        from .observability import call_model
+        response = await call_model(model_with_tools if turn < 2 else llm, messages)
         if not getattr(response,"tool_calls",None): break
         messages.append(response)
         for call in response.tool_calls:

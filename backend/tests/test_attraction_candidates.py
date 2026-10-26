@@ -79,6 +79,24 @@ class AttractionCandidateTests(unittest.TestCase):
             validate_initial_candidates(plan,REQUEST)
         validate_initial_candidates(plan,REQUEST.model_copy(update={'free_text_input':'先去景区-停车场'}))
 
+    def test_main_destination_request_rejects_same_day_unrequested_parent_child_pair(self):
+        plan=nested()
+        request=REQUEST.model_copy(update={'free_text_input':'每天最多两个主体景点，保留三餐'})
+        with self.assertRaisesRegex(ValueError,'两个独立主体景点'):
+            validate_initial_candidates(plan,request)
+        self.assertEqual(len(plan.days[0].attractions),2)  # validation never silently deletes a visit
+
+    def test_main_destination_rule_keeps_named_locked_and_separate_day_visits(self):
+        request=REQUEST.model_copy(update={'free_text_input':'最多两个主体景点'})
+        plan=nested()
+        plan.days[0].attractions[1].locked=True
+        validate_initial_candidates(plan,request)
+        plan=nested()
+        validate_initial_candidates(plan,request.model_copy(update={'free_text_input':'最多两个主体景点，也要去养心殿'}))
+        child=plan.days[0].attractions.pop()
+        plan.days.append(plan.days[0].model_copy(update={'day_index':1,'date':(datetime.fromisoformat(plan.days[0].date)+timedelta(days=1)).date().isoformat(),'attractions':[child]}))
+        validate_initial_candidates(plan,request)
+
     def test_unobserved_or_stale_relationship_is_not_an_assertion(self):
         plan=nested();child=plan.days[0].attractions[1]
         for stamp in (None,(datetime.now(timezone.utc)-timedelta(days=31)).isoformat()):

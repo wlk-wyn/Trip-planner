@@ -95,7 +95,7 @@ class TripRepository:
             # Additive, transactionally serialized migration for existing stores.
             db.execute('BEGIN IMMEDIATE')
             columns = {row['name'] for row in db.execute('PRAGMA table_info(planning_runs)')}
-            for column, definition in (('lease_token', 'TEXT'), ('lease_until', 'REAL'), ('attempt_count', 'INTEGER NOT NULL DEFAULT 0')):
+            for column, definition in (('lease_token', 'TEXT'), ('lease_until', 'REAL'), ('attempt_count', 'INTEGER NOT NULL DEFAULT 0'), ('metrics', 'TEXT')):
                 if column not in columns:
                     db.execute(f'ALTER TABLE planning_runs ADD COLUMN {column} {definition}')
             db.execute('CREATE INDEX IF NOT EXISTS planning_run_recovery ON planning_runs(status,lease_until)')
@@ -129,7 +129,7 @@ class TripRepository:
                  "start_date": json.loads(r["plan"])["start_date"], "end_date": json.loads(r["plan"])["end_date"],
                  "version": r["version"], "updated_at": r["updated_at"]} for r in rows]
 
-    def create(self, owner, request, plan, chat=None, run_id=None, extra=None, lease_token=None):
+    def create(self, owner, request, plan, chat=None, run_id=None, extra=None, lease_token=None, run_metrics=None):
         """Insert a trip; with run_id the trip and the run's success are committed together."""
         if plan.get('ticket_bookings'):
             plan = {**plan, 'ticket_bookings': []}
@@ -149,11 +149,12 @@ class TripRepository:
             if run_id:
                 require_lease(run, lease_token)
                 result = dict(id=trip_id, request=request, plan=plan, chat=chat or [], version=1, updated_at=now, **(extra or {}))
-                db.execute("UPDATE planning_runs SET status='succeeded', stage='完成', lease_token=NULL,lease_until=NULL,trip_id=?, result=?, updated_at=? WHERE id=?",
-                           (trip_id, encode(result), now, run_id))
+                metrics = encode(run_metrics()) if run_metrics else run['metrics']
+                db.execute("UPDATE planning_runs SET status='succeeded', stage='完成', lease_token=NULL,lease_until=NULL,trip_id=?, result=?, updated_at=?, metrics=? WHERE id=?",
+                           (trip_id, encode(result), now, metrics, run_id))
         return self.read(owner, trip_id)
 
-    def commit(self, owner, trip_id, base_version, plan, origin, chat=None, run_id=None, extra=None, lease_token=None):
+    def commit(self, owner, trip_id, base_version, plan, origin, chat=None, run_id=None, extra=None, lease_token=None, run_metrics=None):
         now = datetime.now(timezone.utc).isoformat()
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -191,7 +192,8 @@ class TripRepository:
                 result.update(plan=plan, request=json.loads(row["request"]), chat=chat if chat is not None else json.loads(row["chat"]), version=version, updated_at=now, change_summary=summary)
                 result.pop("owner", None)
                 result.update(extra or {})
-                db.execute("UPDATE planning_runs SET status='succeeded', stage='完成', lease_token=NULL,lease_until=NULL,result=?, updated_at=? WHERE id=?", (json.dumps(result,ensure_ascii=False),now,run_id))
+                metrics = json.dumps(run_metrics(), ensure_ascii=False) if run_metrics else run['metrics']
+                db.execute("UPDATE planning_runs SET status='succeeded', stage='完成', lease_token=NULL,lease_until=NULL,result=?, updated_at=?, metrics=? WHERE id=?", (json.dumps(result,ensure_ascii=False),now,metrics,run_id))
         result = self.read(owner, trip_id)
         result.update(extra or {})
         result["change_summary"] = summary

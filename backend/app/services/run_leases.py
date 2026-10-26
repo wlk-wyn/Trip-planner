@@ -52,7 +52,7 @@ def renew(repo, owner, run_id, token, ttl):
 
 def owned_update(repo, owner, run_id, token, values):
     """Update internal job fields only while this execution still owns its lease."""
-    if set(values) - {'stage', 'queries', 'payload', 'status', 'error', 'updated_at'}:
+    if set(values) - {'stage', 'queries', 'payload', 'status', 'error', 'updated_at', 'metrics'}:
         raise ValueError('Unsupported planning job update')
     with repo.connect() as db:
         db.execute('BEGIN IMMEDIATE')

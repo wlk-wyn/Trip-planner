@@ -186,6 +186,7 @@
         <p class="loading-hint">正在查询真实地点并安排路线，完成后自动保存为独立旅行。刷新或稍后回到此页会继续显示进度。</p>
         <a-button v-if="planRunId" size="small" class="loading-cancel" :loading="cancellingPlan" @click="cancelPlanning">取消生成</a-button>
       </div>
+      <RunSummary v-if="observedRun" :run="observedRun" />
     </div></section>
     <aside class="trip-brief" aria-label="当前旅行草稿">
       <div class="brief-topline"><span>这次旅行</span><span class="draft-state">草稿</span></div>
@@ -219,6 +220,7 @@ import { connectPlan, readPendingPlan, clearPendingPlan, PENDING_PLAN_KEY, type 
 import type { TripFormDraft } from '@/utils/tripDraft'
 import ReferenceCards from '@/components/ReferenceCards.vue'
 import TripLibrary from '@/components/TripLibrary.vue'
+import RunSummary from '@/components/RunSummary.vue'
 import type { SavedTripSummary } from '@/types'
 import { analyzeReferences, selectSavedTrip, startCreateRun, readCreateRun, cancelCreateRun, watchRun } from '@/services/trips'
 import type { Dayjs } from 'dayjs'
@@ -803,6 +805,7 @@ const handleSubmit = async () => {
 }
 
 const planRunId = ref('')
+const observedRun = ref<PlanningRun | null>(null)
 const cancellingPlan = ref(false)
 let homeDisposed = false
 
@@ -864,10 +867,12 @@ function pendingStorageChanged(event: StorageEvent) {
 }
 
 async function followPlanRun(run: PlanningRun) {
+  observedRun.value = run
   planRunId.value = run.id
   elapsedSeconds.value = run.elapsed_seconds || 0
   planningStage.value = run.stage
   const final = await watchRun(run.id, () => readCreateRun(run.id), latest => {
+    observedRun.value = latest
     planningStage.value = latest.stage || planningStage.value
   }, () => homeDisposed)
   if (homeDisposed) return

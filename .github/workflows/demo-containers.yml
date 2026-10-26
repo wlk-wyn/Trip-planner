@@ -1,14 +1,23 @@
-name: Manual demo container acceptance
+name: Container acceptance
 on:
+  push:
+    branches: [master]
+    paths: ['backend/**', 'frontend/**', 'deploy/**', 'scripts/backup-trips.py', 'compose.demo.yml', '.dockerignore', '.github/workflows/demo-containers.yml']
+  pull_request:
+    branches: [master]
+    paths: ['backend/**', 'frontend/**', 'deploy/**', 'scripts/backup-trips.py', 'compose.demo.yml', '.dockerignore', '.github/workflows/demo-containers.yml']
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: containers-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   demo-containers:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Prepare disposable configuration (no real credentials)

@@ -30,7 +30,9 @@ if (!(Test-Endpoint 'http://127.0.0.1:8000/health' 'healthy')) {
 }
 Wait-Endpoint 'http://127.0.0.1:8000/ready' 'ready'
 if (!(Test-Endpoint 'http://127.0.0.1:5173/' 'id="app"')) {
-    & $nodeExe (Join-Path $uiRoot 'scripts/component-types.mjs')
+    Push-Location $uiRoot
+    try { & $nodeExe (Join-Path $uiRoot 'scripts/component-types.mjs') }
+    finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { throw 'Frontend component type preparation failed.' }
     # Quote the executable argument explicitly for paths containing spaces.
     $uiProcess = Start-Process -FilePath $nodeExe -ArgumentList "`"$viteEntry`" --host 127.0.0.1 --port 5173 --strictPort" -WorkingDirectory $uiRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $logRoot 'local-ui.log') -RedirectStandardError (Join-Path $logRoot 'local-ui.err.log')

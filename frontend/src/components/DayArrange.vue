@@ -87,5 +87,5 @@ li.over { border-color: var(--color-text); border-style: dashed; }
 .actions button:disabled, .actions select:disabled { opacity: .4; cursor: not-allowed; }
 .actions .lock[aria-pressed="true"] { background: var(--color-text); color: var(--color-surface); }
 .auto-optimize { display: flex; gap: 8px; align-items: center; color: var(--color-muted); font-size: 12px; }
-@media (max-width: 640px) { li { grid-template-columns: minmax(0, 1fr); } .handle, .order { display: none; } .actions { justify-content: flex-start; } }
+@media (max-width: 640px) { li { grid-template-columns: minmax(0, 1fr); } .handle, .order { display: none; } .actions { justify-content: flex-start; } .actions button,.actions select{min-height:44px;min-width:44px}.auto-optimize{min-height:44px;align-items:flex-start;padding-top:10px}.auto-optimize input{width:18px;height:18px;flex-shrink:0} }
 </style>

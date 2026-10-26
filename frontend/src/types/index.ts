@@ -378,6 +378,29 @@ export interface SavedTripSummary {
 }
 
 
+export interface RunMetrics {
+  schema_version: 1
+  scope: 'attempt'
+  attempt: number
+  processing_seconds: number
+  queue_seconds: number | null
+  phases: Record<string, number>
+  events: Record<string, number>
+  model: {
+    calls: number
+    failed_calls: number
+    in_flight: number
+    seconds: number
+    input_tokens: number | null
+    output_tokens: number | null
+    cached_tokens: number | null
+    reported_input_tokens: number
+    reported_output_tokens: number
+    input_tokens_reported_calls: number
+    output_tokens_reported_calls: number
+  }
+}
+
 export interface PlanningRun {
   id: string
   trip_id: string
@@ -386,6 +409,7 @@ export interface PlanningRun {
   stage: string
   queries: number
   elapsed_seconds: number
+  metrics?: RunMetrics | null
   error: string
   created_at: string
   updated_at: string
