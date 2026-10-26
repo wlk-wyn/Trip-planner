@@ -32,6 +32,7 @@ from ..services.return_dinner import repair_return_dinner
 from ..services.initial_planning import (planning_advice, prepare_regions, fit_suggested_durations, fit_optional_visits,
                                         enforce_initial_windows, check_initial_repair, normalize_initial_repair)
 from ..services.initial_planning import initial_repair_days, restore_initial_timing
+from ..services.lodging_policy import needs_lodging_search
 
 
 MAX_TOOL_ROUNDS = 5
@@ -94,6 +95,8 @@ AGENT_SYSTEM = """你是一个可自主使用工具的旅行规划智能体。�
 费用口径以结构化表单为准：budget_mode=deferred表示用户暂缓预算，不能因旧原文含金额继续当硬约束或声称预算达标；active时destination_budget才是明确的目的地内全体预算（不含往返大交通）。party_size和room_count未明确时不能假设已确认，不能声称预算可满足。查询参考价格不等于真实预订总价。
 
 为减少等待，同一轮里把互不依赖的查询一次性并行发出（例如几个不同主题的景点关键词、酒店和天气同时调用），力争一到两轮完成检索。新建行程无需搜索餐厅，程序会按当天路线自动匹配附近餐厅；只有用户点名餐厅、菜系或要求修改餐饮时才调用餐厅搜索。
+
+hotel_search_allowed=false 表示本次一日游没有明确住宿需求，不要为默认酒店档次搜索或安排酒店，也不要把未确认酒店当作起终点；accommodation 只是档次偏好。用户明确需要/已有酒店、钟点房或过夜时保留住宿查询，多日安排及已有行程的修改仍可查询。此标记不代表已经预订或房源可用。
 
 工具返回的地点才可作为新景点、餐厅或酒店。不得编造地点名称、地址、坐标、价格、评分、天气或营业时间。没有可靠天气时明确说暂无预报。对于已有行程，可保留原有地点；新增或替换地点必须先用工具核实。admission_reference只是注明复核日期的参观规则参考，不是余票、预约成功或当天可入内的证明；缺失或过期时不能猜。免费不等于免预约，设置固定时间不等于已经订票。优先选择面向普通游客的场所，不能把机构办公点、遗址名称或外观打卡自动解释为可入内参观；描述外观与内部参观时需区分。用户只问问题时直接回答，不要擅自修改行程。若用户要求更换城市或日期，说明需要返回表单重新规划。
 
@@ -413,7 +416,7 @@ class TravelAgent:
         self.planner = get_langgraph_planner()
         self.llm = self.planner.llm
 
-    def _tools(self, request: TripRequest):
+    def _tools(self, request: TripRequest, *, allow_hotels=True):
         city = request.city
 
         @tool
@@ -431,6 +434,10 @@ class TravelAgent:
         @tool
         async def search_hotels(keyword: str) -> str:
             """按位置或档次搜索当前城市的真实酒店；只有需要住宿推荐时才调用。"""
+            if not allow_hotels:
+                from ..services.observability import record_event
+                record_event('unneeded_day_trip_hotel_queries_skipped')
+                return json.dumps({'kind':'hotels','pois':[], 'note':'本次一日游未要求住宿，无需查找或新增酒店；默认酒店档次不是住宿需求。'},ensure_ascii=False)
             try:
                 pois = await search_pois(city, keyword, 8)
                 return json.dumps({"kind": "hotels", "keyword": keyword, "pois": pois}, ensure_ascii=False)
@@ -483,13 +490,15 @@ class TravelAgent:
         unresolved = [c.name for c in request.reference_candidates if c.priority == "required" and (c.status != "matched" or not c.place)]
         if unresolved:
             raise ValueError("请先确认必去地点的地图匹配：" + "、".join(unresolved))
-        tools = self._tools(request)
+        allow_hotels = current_plan is not None or needs_lodging_search(request)
+        tools = self._tools(request, allow_hotels=allow_hotels)
         tool_node = ToolNode(tools)
         llm_with_tools = self.llm.bind_tools(tools)
         # Same tool schema on the forced-final round keeps the provider prompt prefix cacheable.
         llm_final = self.llm.bind_tools(tools, tool_choice="none")
         is_revision = current_plan is not None
         request_context = request.model_dump()
+        request_context['hotel_search_allowed'] = allow_hotels
         request_context["reference_content"] = (request.reference_content or "")[:4000]
         for source in request_context["reference_sources"]:
             source["text"] = source["text"][:1000]
@@ -630,6 +639,8 @@ reorder 用 order=[该类全部 item_id]；update_day 可填 start_time/end_time
                 self.planner._ground_selected_places(working, evidence)
                 preparation_notes = []
                 if not current_plan:
+                    if not allow_hotels and any(day.hotel for day in plan.days):
+                        raise ValueError('本次一日游没有明确住宿需求，请移除新推荐的酒店，保留景点与三餐；默认酒店档次不是住宿安排')
                     validate_initial_candidates(plan, request)
                     enforce_initial_windows(plan, request)
                     if draft is None:

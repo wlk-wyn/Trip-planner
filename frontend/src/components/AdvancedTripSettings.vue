@@ -103,6 +103,7 @@
                   <a-select-option value="豪华酒店">⭐ 豪华酒店</a-select-option>
                   <a-select-option value="民宿"> 民宿</a-select-option>
                 </a-select>
+                <p v-if="formData.travel_days === 1" class="known-cost-note">一日游默认不推荐住宿。如需酒店、钟点房，或从已有酒店出发，请在额外要求中说明。</p>
               </a-form-item>
             </a-col>
             <a-col :xs="24" :lg="10">
