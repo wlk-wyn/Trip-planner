@@ -172,7 +172,19 @@ docker compose --env-file deploy/.env -f compose.demo.yml up -d --build --wait -
 
 `.github/workflows/demo-containers.yml` 对相关代码、部署配置的 push/PR 及手动触发执行容器构建、匿名访问拦截、就绪、SPA 刷新和 SQLite 备份检查。均使用可丢弃的假凭据，不调用真实供应商。2026-10-26 仅完成本地工作流配置，尚未推送或运行 GitHub Actions/容器。Render 若要等待 CI 通过再部署，还需在平台选择相应自动部署条件；当前没有更改平台设置，不能把工作流配置视为发布门禁已生效。
 
+两个工作流已用官方 actionlint 1.7.12 完成本地语法/表达式检查（未启用外部 ShellCheck/Pyflakes）。该检查不执行工作流，不替代真实 Linux 安装或镜像构建。
+
 新任务可在首页生成进度或结果页展开“处理记录”，查看当前尝试的阶段用时、模型调用、已回传 Token 及缺失说明。刷新结果页可读取最近的任务记录，不恢复该旧任务的行程内容。旧任务没有统计时不显示面板；中断、恢复和供应商用量不全时明确标示范围。临时模型密钥和地图参数不在快照中，费用账本与模型用量各自独立。
+
+### 离线导出公开评测摘要
+
+在 `backend` 目录运行以下示例，只读取已经存在的报告，不调用模型或地图。使用新的输出名；已有文件不会覆盖：
+
+```powershell
+.\venv\Scripts\python.exe -S -X utf8 -m eval.share_evidence --source eval/results/load-20261026-161515.json --source eval/results/load-20261026-162015.json --source eval/results/load-20261026-164135.json --incomplete-usage-source eval/results/load-20261026-161515.json --output var/demo-observations-export.json
+```
+
+原报告是本地忽略产物，其他机器不存在时不能直接执行这一示例。工具仅接受与 `eval/demo_cases.json` 公开模板相符的请求，拒绝借用公开 ID 的私人需求与自定义攻略；公开摘要仅导出允许的字段。已审阅版本见 [eval/evidence/demo-observations.json](../backend/eval/evidence/demo-observations.json)。后续更换公开案例日期会产生新的模板指纹，不能修改旧报告来冒充新测试。新报告自动记录代码和运行上下文，旧报告缺少的字段继续保持未知；范围与限制见[评测](EVALUATION.md#可复查的公开摘要)。
 
 ## 备份与隔离演示验收
 

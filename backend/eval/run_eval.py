@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from app.models.schemas import TripPlan, TripRequest
 from app.services.plan_quality import evaluate_plan
+from eval.observation_context import capture_context, finish_context
 from app.services.plan_checks import known_cost
 from app.services.cost_breakdown import build_cost_report
 RESULTS = Path(__file__).resolve().parent / "results"
@@ -258,6 +259,7 @@ async def run_cases(selected=None, limit=None, repeat=1, timeout=180):
     if repeat < 1 or timeout <= 0:
         raise ValueError("repeat 和 timeout 必须大于 0")
     cases = load_cases(selected, limit)
+    context = capture_context(Path(__file__).parent / 'cases.json')
     rows = []
     try:
         with tempfile.TemporaryDirectory() as folder:
@@ -266,6 +268,7 @@ async def run_cases(selected=None, limit=None, repeat=1, timeout=180):
             for n in range(1, repeat+1):
                 for case in cases:
                     row = await run_one(case, n, timeout, repo, owner)
+                    row['observation_context'] = context
                     rows.append(row)
                     print(f"{row['id']} #{n}: {row['status']} {row['seconds']}s，参考检查 {row.get('reference_checks_passed', False)}", flush=True)
                     # Save incremental evidence even if a later case is interrupted.
@@ -273,6 +276,7 @@ async def run_cases(selected=None, limit=None, repeat=1, timeout=180):
     finally:
         await close_route_queries()
         await close_client()
+        finish_context(context)
     output = write("run", rows, ["id", "repeat", "status", "seconds", "model_calls", "routes", "schedule_passed", "constraints_status", "reference_checks_passed"])
     print(f"结果：{output}", flush=True)
     return rows

@@ -15,6 +15,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from eval.run_eval import run_one, aggregate, EXPECT_KEYS, case_request
+from eval.observation_context import capture_context, finish_context
 from app.services.trip_repository import TripRepository
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -42,8 +43,9 @@ async def run(repeat, selected=None, case_file=None, capture_schedules=False):
     stamp=datetime.now().strftime('%Y%m%d-%H%M%S')
     path=ROOT/'eval'/'results'/f'load-{stamp}.json';path.parent.mkdir(exist_ok=True)
     rows=[]
+    context=capture_context(Path(case_file) if case_file else Path(__file__).parent/'load_cases.json')
     report={'scope':'real configured model/map, persistent planning including price enrichment and save; up to two active tasks; driver waiting excluded from task latency; not HTTP load or production p95',
-            'case_file':str(case_file or 'load_cases.json'),
+            'case_file':str(case_file or 'load_cases.json'), 'observation_context':context, 'batch_completed':False,
             'cache_policy':'first wave starts with empty isolated route disk/memory and POI/official policy memory; later waves reuse these caches but stochastic plans may miss; remote model cache not controlled',
             'provider_metric_scope':'shared query HTTP costs belong to the initiating task; waiters count joins; event seconds are accumulated operation time, not additive wall time',
             'configured_limits':{'route_qps':settings.amap_route_qps,'poi_qps':settings.amap_poi_qps,'metadata_qps':getattr(settings,'amap_metadata_qps',1),'planning_max_running':settings.planning_max_running},'rows':rows}
@@ -91,9 +93,12 @@ async def run(repeat, selected=None, case_file=None, capture_schedules=False):
                 with repo.connect() as db:
                     report['saved_trips']=db.execute('SELECT count(*) FROM trips').fetchone()[0]
                     report['saved_versions']=db.execute('SELECT count(*) FROM versions').fetchone()[0]
+                report['batch_completed']=True
                 save()
     finally:
         await jobs.shutdown_runs();await routes.close_route_queries();await amap.close_client()
+        finish_context(context)
+        save()
     print('report:',path,flush=True)
     return report
 
