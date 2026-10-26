@@ -48,6 +48,10 @@
       <a-button size="small" @click="cancelCurrentRun">取消任务</a-button>
     </section>
     <EditPreview v-if="editMode || diyMode" :before="originalPlan" :after="tripPlan" controls :saving="saving" :can-undo="!!draftUndo.length" @undo="undoDraft" @cancel="cancelEdit" @save="editMode ? saveChanges() : saveDiyChanges()" />
+    <a-modal :open="draftGuard.open.value" title="还有未保存的修改" :closable="false" :mask-closable="false" @cancel="draftGuard.stay">
+      <p>{{ saving ? '修改正在保存，请等待结果。完成后再决定是否离开。' : '离开会放弃当前草稿，已保存的行程不会改变。可以继续编辑，或保存修改后再离开。' }}</p>
+      <template #footer><a-button :disabled="saving" danger @click="draftGuard.leave">放弃并离开</a-button><a-button type="primary" autofocus @click="draftGuard.stay">继续编辑</a-button></template>
+    </a-modal>
     <RunSummary v-if="activeRun && !editMode && !diyMode" :run="activeRun" />
     <p v-if="loadError" role="alert" class="persistence-error">{{ loadError }}</p>
     <div v-if="tripPlan && savedId && checksState !== 'ready'" class="checks-feedback" role="status" aria-live="polite">
@@ -64,7 +68,7 @@
     <TripPrepPanel v-if="tripPlan && prep" :prep="prep" :trip-id="savedId" @close="prep = null" />
     <TicketQueryPanel v-if="ticketContext" :open="true" :trip-id="savedId" :version="savedVersion" :day-date="ticketContext.date" :item-id="ticketContext.id" :name="ticketContext.name" :fixed-time="ticketPlace?.fixed_start_time" :entry-window="ticketPlace?.entry_window" :bookings="ticketBookings" :disabled="busy || editMode || diyMode" @saved="entrySaved" @close="ticketContext = null" />
     <WeatherAdvicePanel v-if="tripPlan && weatherAdvice" :advice="weatherAdvice" :disabled="saving || chatLoading || runBusy" @apply="applyWeatherCandidate" @close="weatherAdvice = null" />
-    <div v-if="tripPlan" class="result-layout">
+    <div v-if="tripPlan" class="result-layout" :inert="saving && (editMode || diyMode)">
       <button v-if="!agentOpen" type="button" class="agent-fab" @click="openAgent">问助手</button>
       <div class="main-content">
         <section id="daily-itinerary" class="daily-itinerary" aria-label="每日行程">
@@ -432,7 +436,8 @@
 import { dayGatePoints, endpointCoordinates } from '@/utils/routingPoints'
 import RunSummary from '@/components/RunSummary.vue'
 import EditPreview from '@/components/EditPreview.vue'
-import { arrangementChangedDates } from '@/utils/editPreview'
+import { arrangementChangedDates, hasDraftChanges } from '@/utils/editPreview'
+import { useDraftGuard } from '@/utils/draftGuard'
 import { readApiJson } from '@/utils/httpResponse'
 import { forecastDisplay } from '@/utils/forecast'
 import type { PlanningRun, WeatherAdvice, WeatherCandidate, PlanIssue, TripPrep, StatusItem, FixProposal } from '@/types'
@@ -754,6 +759,9 @@ const suggestionsExpanded = ref(false)
 const editMode = ref(false)
 const diyMode = ref(false)
 const originalPlan = ref<TripPlan | null>(null)
+const protectedDraft = computed(() => (editMode.value || diyMode.value) &&
+  (saving.value || hasDraftChanges(originalPlan.value, tripPlan.value)))
+const draftGuard = useDraftGuard(protectedDraft, saving)
 type AgentMessage = ChatTurn & { actions?: string[]; changed?: boolean }
 const chatMessages = ref<AgentMessage[]>([])
 const chatInput = ref('')
@@ -1141,6 +1149,7 @@ function recordDraft() {
 }
 function resetDraftHistory() { draftUndo.value = []; lastDraft = null }
 function undoDraft() {
+  if (saving.value) return
   const previous = draftUndo.value.at(-1)
   if (!previous) return
   draftUndo.value = draftUndo.value.slice(0, -1)
@@ -1257,6 +1266,7 @@ const saveChanges = async () => {
 
 // 取消编辑
 const cancelEdit = () => {
+  if (saving.value) return
   if ((editMode.value || diyMode.value) && originalPlan.value) {
     tripPlan.value = JSON.parse(JSON.stringify(originalPlan.value))
   }

@@ -1,6 +1,18 @@
 import type { TripPlan, DayPlan, Attraction, Meal, Hotel } from '../types'
 
 type Place = Attraction | Meal | Hotel
+const generatedFields = new Set(['schedule', 'budget', 'image_url', 'visit_order', 'planned_start_times', 'route_notes'])
+function editableValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(editableValue)
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value)
+    .filter(([key, item]) => !generatedFields.has(key) && item !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, editableValue(item)]))
+  return value
+}
+/** Generated schedules/photos may change without an edit; amounts, locks and text are user work. */
+export function hasDraftChanges(before: TripPlan | null, after: TripPlan | null): boolean {
+  return !!before && !!after && JSON.stringify(editableValue(before)) !== JSON.stringify(editableValue(after))
+}
 const identity = (place: Place) => JSON.stringify([place.poi_id, place.name, place.address, place.location?.longitude, place.location?.latitude])
 const key = (place: Place) => place.item_id || place.poi_id || `${place.name}:${place.address || ''}`
 const routingPlace = (place: Place) => [key(place), identity(place), 'visit_duration' in place ? place.visit_duration : null,
@@ -41,6 +53,9 @@ export function editPreview(before: TripPlan | null, after: TripPlan | null): { 
         if (JSON.stringify(['fixed_start_time' in original ? original.fixed_start_time : null, 'entry_window' in original ? original.entry_window : null]) !==
             JSON.stringify(['fixed_start_time' in place ? place.fixed_start_time : null, 'entry_window' in place ? place.entry_window : null])) lines.push(`更新${place.name}的入场时间`)
         if (('description' in original ? original.description : undefined) !== ('description' in place ? place.description : undefined)) lines.push(`更新${place.name}的说明`)
+        const costFields = ['ticket_price', 'estimated_cost', 'cost_status', 'cost_source', 'nightly_quote'] as const
+        const costs = (item: Place) => costFields.map(field => (item as unknown as Record<string, unknown>)[field] ?? null)
+        if (JSON.stringify(costs(original)) !== JSON.stringify(costs(place))) lines.push(`更新${place.name}的费用信息`)
         if (original.locked !== place.locked) lines.push(`${place.locked ? '锁定' : '解锁'}${place.name}`)
         if ('type' in original && 'type' in place && original.type !== place.type) lines.push(`调整${place.name}的餐次`)
       }
