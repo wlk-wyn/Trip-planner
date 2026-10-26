@@ -1,5 +1,5 @@
 <template>
-  <div class="result-container travel-redesign">
+  <div class="result-container travel-redesign" :class="{ 'is-editing': editMode || diyMode }">
     <header v-if="tripPlan" class="result-head">
       <div class="result-title">
         <button type="button" class="back-link" @click="goBack">← 返回规划</button>
@@ -47,7 +47,7 @@
       <div><strong>{{ activeRun.status === 'queued' ? '任务正在排队' : activeRun.kind === 'optimize' ? '正在优化当天路线' : '旅行助手正在处理' }}</strong><p>{{ runConnectionIssue || activeRun.stage }} · <span aria-live="off">{{ runElapsed }} 秒</span><span v-if="activeRun.queries"> · 已检查 {{ activeRun.queries }} 条候选路段</span></p><small>{{ activeRun.status === 'queued' ? '等待时间已计入耗时；可以取消任务，或稍后回来查看。' : '可以切换日期或刷新页面，回来后继续查看进度。' }}</small></div>
       <a-button size="small" @click="cancelCurrentRun">取消任务</a-button>
     </section>
-    <EditPreview v-if="editMode || diyMode" :before="originalPlan" :after="tripPlan" />
+    <EditPreview v-if="editMode || diyMode" :before="originalPlan" :after="tripPlan" controls :saving="saving" :can-undo="!!draftUndo.length" @undo="undoDraft" @cancel="cancelEdit" @save="editMode ? saveChanges() : saveDiyChanges()" />
     <RunSummary v-if="activeRun && !editMode && !diyMode" :run="activeRun" />
     <p v-if="loadError" role="alert" class="persistence-error">{{ loadError }}</p>
     <div v-if="tripPlan && savedId && checksState !== 'ready'" class="checks-feedback" role="status" aria-live="polite">
@@ -1031,6 +1031,9 @@ const selectDay = async (index: number) => {
   if (!tripPlan.value || index < 0 || index >= tripPlan.value.days.length || index === activeDays.value[0]) return
   const revision = ++daySwitchRevision
   const previousHeight = dayPanels.value?.getBoundingClientRect().height
+  const tabsBottom = document.getElementById(`day-tab-${activeDays.value[0]}`)?.closest('.day-tabs')?.getBoundingClientRect().bottom ?? 0
+  const returnToDayStart = window.matchMedia('(max-width: 640px)').matches &&
+    (dayPanels.value?.getBoundingClientRect().top ?? Infinity) < tabsBottom
   cancelDayHeightAnimation()
   dayDirection.value = index > activeDays.value[0] ? 'forward' : 'backward'
   selectedStop.value = ''
@@ -1049,6 +1052,9 @@ const selectDay = async (index: number) => {
     ], { duration: 520, easing: 'cubic-bezier(.22, 1, .36, 1)' })
   }
   document.getElementById(`day-tab-${index}`)?.scrollIntoView({ behavior: dayMotion.value ? 'smooth' : 'instant', block: 'nearest', inline: 'nearest' })
+  // A date selected from the pinned mobile tabs should open at its beginning,
+  // rather than keeping the reader halfway down the newly selected day.
+  if (returnToDayStart) panel?.scrollIntoView({ block: 'start', behavior: 'instant' })
   await handleActiveDaysChange([index])
 }
 const handleDayTabKey = async (event: KeyboardEvent, index: number) => {
