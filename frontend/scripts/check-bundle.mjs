@@ -20,6 +20,9 @@ for (const name of Object.keys(limits)) {
     if (name === 'Home' && chunk.modules.some(m=>m.id.includes('AdvancedTripSettings.vue') || m.id.includes('src/views/Result.vue') || m.id.includes('node_modules/@amap/'))) {
       throw new Error(`Home contains a deferred feature: ${chunk.file}`)
     }
+    if (name === 'Result' && chunk.modules.some(m=>m.id.includes('node_modules/@amap/'))) {
+      throw new Error(`Map SDK loaded before opening a visible map: ${chunk.file}`)
+    }
   }
   console.log(`${name} full static dependency gzip: ${gzipBytes} / ${limits[name]} bytes`)
 }

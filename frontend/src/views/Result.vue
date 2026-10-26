@@ -113,7 +113,7 @@
                 </div>
               </div>
 
-              <details class="place-details" :open="editMode || diyMode">
+              <details class="place-details" :open="editMode || diyMode" @toggle="onPlaceDetailsToggle($event, index)">
                 <summary><span>{{ editMode || diyMode ? '编辑当天地点' : '地点详情' }}</span><small>地址、图片与费用</small></summary>
               <!-- 景点安排 -->
               <a-divider orientation="left"> 景点安排</a-divider>
@@ -329,9 +329,9 @@
       </div>
       <aside class="result-aside" :class="{ 'assistant-open': agentOpen }" aria-label="地图与旅行助手">
         <section id="map" class="aside-map" :class="{ 'map-open': mobileMapOpen }" aria-label="行程地图">
-          <header class="map-heading"><div><small>当天路线</small><strong>第 {{ (activeDays[0] || 0) + 1 }} 天 · {{ dayTheme(tripPlan.days[activeDays[0] || 0]) }}</strong></div><button type="button" class="map-overview" @click="selectedStop = ''; redrawDayMap()">全日路线</button><button class="map-close" type="button" aria-label="收起地图" @click="mobileMapOpen = false">×</button></header>
+          <header class="map-heading"><div><small>当天路线<span v-if="mapLoading" role="status"> · 地图加载中…</span></small><strong>第 {{ (activeDays[0] || 0) + 1 }} 天 · {{ dayTheme(tripPlan.days[activeDays[0] || 0]) }}</strong></div><button type="button" class="map-overview" @click="selectedStop = ''; redrawDayMap()">全日路线</button><button class="map-close" type="button" aria-label="收起地图" @click="mobileMapOpen = false">×</button></header>
           <div id="amap-container" v-show="!mapError" style="width: 100%; height: 100%"></div>
-          <div v-if="mapError" class="map-fallback">{{ mapError }}</div>
+          <div v-if="mapError" class="map-fallback"><p>{{ mapError }}</p><a-button @click="refreshMaps">重试地图</a-button></div>
           <footer class="map-caption">深色标记为景点 · 棕色为餐饮 · 灰色为住宿<br />实线为已查询轨迹，淡色直线仅表示顺序；入/出标记为门址参考，场内游览未绘制为交通。</footer>
         </section>
         <AgentPanel v-show="agentOpen" ref="agentPanel" v-model="chatInput" :messages="chatMessages" :loading="chatLoading" :disabled="chatLoading || saving || editMode || diyMode" :prompts="agentPrompts" :format-actions="formatAgentActions" :open="agentOpen" @send="sendAgentMessage" @close="agentOpen = false" />
@@ -444,7 +444,7 @@ import type { PlanningRun, WeatherAdvice, WeatherCandidate, PlanIssue, TripPrep,
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import message from 'ant-design-vue/es/message'
-import AMapLoader from '@amap/amap-jsapi-loader'
+import { visibleResource } from '@/utils/visibleResource'
 import type { TripPlan, Alternative, ChatTurn, TripFormData, SavedTrip, TripVersion, ReferenceCandidate } from '@/types'
 import { createTrip, readTrip, commitTrip, tripVersions, restoreTrip, selectSavedTrip, validateTrip, startRun, readRun, listRuns, cancelRun, watchRun, weatherCheck, planChecks, tripPrep, enrichTrip, dayFixes } from '@/services/trips'
 import { runMissing, runWatchRejected } from '@/utils/serviceError'
@@ -1008,6 +1008,7 @@ async function openMobileMap() {
   mobileMapOpen.value = true
   await nextTick()
   await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+  await initMap()
   redrawDayMap()
 }
 async function focusStop(identity: string) {
@@ -1015,6 +1016,7 @@ async function focusStop(identity: string) {
   if (window.matchMedia('(max-width: 1023px)').matches) mobileMapOpen.value = true
   await nextTick()
   await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+  await initMap()
   const marker = markerLookup.get(identity) || markerLookup.get(identity.replace(/-(start|end)$/, ''))
   if (map && marker) map.setFitView([marker], false, [60, 60, 60, 60])
   else message.info(mapError.value || (map ? '该地点暂无可定位的坐标，可在地点详情中核对。' : '地图正在加载，请稍后再试。'))
@@ -1081,12 +1083,13 @@ function redrawDayMap() {
   addAttractionMarkers(amapApi)
 }
 const mapError = ref('')
+const mapLoading = ref(false)
 
 onMounted(async () => {
   const requested = typeof route.query.trip === 'string' ? route.query.trip : ''
   const id = requested || localStorage.getItem('activeTripId') || ''
   if (id) {
-    try { applySaved(await readTrip(id)) }
+    try { const trip = await readTrip(id); if (runDisposed) return; applySaved(trip) }
     catch(e: any) { loadError.value = e.message + '。请返回规划页重新打开旅行。'; return }
     // Version history is secondary; load it alongside the map instead of before it.
     void loadVersions().catch(() => { loadError.value = '行程已载入，修改记录暂时无法读取' })
@@ -1105,6 +1108,8 @@ onMounted(async () => {
     } catch { loadError.value = '行程数据无法读取，请返回规划页'; return }
   }
   await nextTick()
+  if (runDisposed) return
+  observeMapSize()
   void initMap()
   if (tripPlan.value?.days.length) void loadPhotosForDay(0)
   void reconnectRun()
@@ -1114,6 +1119,8 @@ onMounted(async () => {
 onUnmounted(() => {
   runDisposed = true
   window.removeEventListener('keydown', onUndoKey)
+  mapSizeObserver?.disconnect()
+  mapResource.dispose()
   map?.destroy()
 })
 
@@ -1548,6 +1555,8 @@ const fetchPhoto = (name: string, city: string): Promise<string | null> => {
 }
 
 const loadPhotosForDay = async (dayIndex: number) => {
+  // Details start folded. Opening another day or saving does not fetch hidden images.
+  if (runDisposed || !activeDays.value.includes(dayIndex) || !document.getElementById(`day-${dayIndex}`)?.querySelector('.place-details[open]')) return
   const plan = tripPlan.value
   const day = plan?.days[dayIndex]
   if (!plan || !day) return
@@ -1575,6 +1584,9 @@ const loadPhotosForDay = async (dayIndex: number) => {
     }
   })
   await Promise.all([...attractionTasks, ...mealTasks])
+}
+function onPlaceDetailsToggle(event: Event, dayIndex: number) {
+  if ((event.target as HTMLDetailsElement).open) void loadPhotosForDay(dayIndex)
 }
 
 // 获取景点图片
@@ -1630,25 +1642,38 @@ const exportDocument = async (kind: 'image' | 'pdf') => {
 const exportAsImage = () => exportDocument('image')
 const exportAsPDF = () => exportDocument('pdf')
 
-// 初始化地图
-/** AMap computes NaN view bounds in a zero-size container; wait for layout first (max 3 s). */
-function containerSized(element: HTMLElement | null) {
-  return new Promise<void>(resolve => {
-    if (!element || (element.clientWidth && element.clientHeight)) return resolve()
-    const observer = new ResizeObserver(() => {
-      if (element.clientWidth && element.clientHeight) { observer.disconnect(); resolve() }
-    })
-    observer.observe(element)
-    setTimeout(() => { observer.disconnect(); resolve() }, 3000)
-  })
+// A hidden mobile map must not load the SDK or create a zero-size renderer.
+let mapSizeObserver: ResizeObserver | undefined
+let mapSdkFailed = false
+function mapVisible() {
+  const element = document.getElementById('amap-container')
+  return !!(element?.isConnected && element.clientWidth && element.clientHeight)
 }
-// Single-flight: overlapping calls (mount + refresh) must not create two maps in one container.
-let mapInit: Promise<void> | null = null
-const initMap = () => {
-  mapInit ??= buildMap().finally(() => { mapInit = null })
-  return mapInit
+function observeMapSize() {
+  const element = document.getElementById('amap-container')
+  if (!element || typeof ResizeObserver === 'undefined') return
+  mapSizeObserver = new ResizeObserver(() => { if (mapVisible()) void initMap() })
+  mapSizeObserver.observe(element)
 }
-const buildMap = async () => {
+const mapResource = visibleResource(mapVisible, async () => {
+  const { default: AMapLoader } = await import('@amap/amap-jsapi-loader')
+  if (!mapVisible() || runDisposed) return null
+  // The bundled loader caches failures; a user-requested retry must clear that state.
+  if (mapSdkFailed) { (AMapLoader as typeof AMapLoader & { reset?: () => void }).reset?.(); mapSdkFailed = false }
+  try {
+    return await AMapLoader.load({ key: import.meta.env.VITE_AMAP_WEB_JS_KEY, version: '2.0',
+      plugins: ['AMap.Marker', 'AMap.Polyline', 'AMap.InfoWindow'] })
+  } catch (error) { mapSdkFailed = true; throw error }
+}, AMap => {
+  if (!AMap) return
+  amapApi = AMap
+  if (map && !map.getContainer?.()?.isConnected) { map.destroy(); map = null }
+  if (map) map.clearMap()
+  else map = new AMap.Map('amap-container', { zoom: 12, viewMode: '2D', keyboardEnable: false })
+  addAttractionMarkers(AMap)
+})
+const initMap = async () => {
+  if (runDisposed || !mapVisible()) return
   const hasMapPoints = tripPlan.value?.days.some(day => [...day.attractions, ...day.meals, ...(day.hotel ? [day.hotel] : [])].some(
     place => place.location?.longitude && place.location?.latitude
   ))
@@ -1657,31 +1682,14 @@ const buildMap = async () => {
     return
   }
   try {
-    await containerSized(document.getElementById('amap-container'))
-    const AMap = await AMapLoader.load({
-      key: import.meta.env.VITE_AMAP_WEB_JS_KEY,  // 高德地图Web端(JS API) Key
-      version: '2.0',
-      plugins: ['AMap.Marker', 'AMap.Polyline', 'AMap.InfoWindow']
-    })
-
-    amapApi = AMap
-    // 已有地图时只替换标记，避免每次保存都销毁重建
-    if (map && !map.getContainer?.()?.isConnected) { map.destroy(); map = null }
-    if (map) map.clearMap()
-    else map = new AMap.Map('amap-container', {
-      zoom: 12,
-      // 2D is enough for a day overview; the 3D renderer threw NaN pixel errors on key events.
-      viewMode: '2D',
-      // Map keyboard panning would compete with the day tabs' arrow keys.
-      keyboardEnable: false
-    })
-
-    // 添加景点标记
-    addAttractionMarkers(AMap)
+    if (map?.getContainer?.()?.isConnected) { map.resize?.(); redrawDayMap(); return }
+    mapLoading.value = true
+    await mapResource.request()
   } catch (error) {
+    if (runDisposed) return
     console.error('地图加载失败:', error)
     mapError.value = '地图暂时无法加载，行程详情仍可正常查看。'
-  }
+  } finally { if (!runDisposed) mapLoading.value = false }
 }
 
 /**
