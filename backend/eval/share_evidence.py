@@ -16,7 +16,7 @@ FLAGS = ('schedule_passed', 'reference_checks_passed', 'official_hours_verified'
 COUNTS = set(NUMBERS) - {'seconds', 'first_progress_seconds', 'model_seconds'}
 EVENTS = {f'amap_{kind}_{metric}' for kind in ('metadata', 'poi', 'route')
           for metric in ('http_attempts', 'http_seconds', 'permit_wait_seconds')}
-EVENTS |= {'route_memory_hits', 'route_disk_hits', 'route_shared_joins'}
+EVENTS |= {'route_memory_hits', 'route_disk_hits', 'route_shared_joins', 'amap_metadata_shared_joins'}
 PACKAGES = {'openai', 'langgraph', 'langchain-core', 'langchain-openai', 'langchain-mcp-adapters',
             'fastapi', 'uvicorn', 'pydantic', 'httpx', 'aiohttp', 'fastmcp', 'mcp', 'ortools',
             'langgraph-checkpoint-sqlite', 'uv', 'python-dotenv', 'pydantic-settings'}

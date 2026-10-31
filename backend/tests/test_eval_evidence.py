@@ -67,6 +67,13 @@ class ShareTests(unittest.TestCase):
         self.assertEqual(observation['planning_events'], {'agent_prefetch_batches': 1})
         self.assertNotIn('do-not-export', json.dumps(result))
 
+    def test_metadata_join_counter_is_public_but_query_text_is_not(self):
+        row = public_row()
+        row['provider_events'].update(amap_metadata_shared_joins=7, private_address='do-not-export')
+        observation = self.export(row)['sources'][0]['observations'][0]
+        self.assertEqual(observation['provider_events'], {'amap_poi_http_attempts': 5, 'amap_metadata_shared_joins': 7})
+        self.assertNotIn('do-not-export', json.dumps(observation))
+
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
         self.source=Path(self.temp.name)/'private-client@example.org.json'

@@ -40,6 +40,8 @@ _region_cache: OrderedDict = OrderedDict()
 _geocode_cache: OrderedDict = OrderedDict()
 _poi_queries = {}
 _poi_tasks = set()
+_metadata_queries = {}
+_metadata_tasks = set()
 POI_CACHE_TTL = 6 * 3600
 
 
@@ -93,6 +95,35 @@ async def _poi_result(key, load):
         if entry.waiters == 0:
             if _poi_queries.get(identity) is entry:
                 _poi_queries.pop(identity)
+            if not entry.task.done():
+                entry.task.cancel()
+
+
+async def _shared_metadata(key, load):
+    """Join identical region/address lookups while preserving waiter ownership.
+
+    Only successful, validated results enter the existing caches in load().
+    Cancellation by one itinerary must not cancel another itinerary's lookup.
+    """
+    identity = (asyncio.get_running_loop(), key)
+    entry = _metadata_queries.get(identity)
+    if entry is None:
+        entry = PlaceQuery(asyncio.create_task(load()))
+        _metadata_queries[identity] = entry
+        _metadata_tasks.add(entry.task)
+        entry.task.add_done_callback(_metadata_tasks.discard)
+        entry.task.add_done_callback(_observe_place_query)
+    else:
+        from .observability import record_event
+        record_event('amap_metadata_shared_joins')
+    entry.waiters += 1
+    try:
+        return deepcopy(await asyncio.shield(entry.task))
+    finally:
+        entry.waiters -= 1
+        if entry.waiters == 0:
+            if _metadata_queries.get(identity) is entry:
+                _metadata_queries.pop(identity)
             if not entry.task.done():
                 entry.task.cancel()
 
@@ -163,13 +194,15 @@ def _shared_client() -> httpx.AsyncClient:
 
 async def close_client():
     global _client
-    tasks = list(_poi_tasks)
+    tasks = list(_poi_tasks | _metadata_tasks)
     for task in tasks:
         if not task.cancelling():
             task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
     _poi_queries.clear()
     _poi_tasks.clear()
+    _metadata_queries.clear()
+    _metadata_tasks.clear()
     if _client is not None and not _client.is_closed:
         await _client.aclose()
     _client = None
@@ -389,6 +422,10 @@ async def resolve_region(city: str) -> dict:
     if re.fullmatch(r'\d{6}',city):return {'name':city,'adcode':city}
     hit = _region_cache.get(city)
     if hit and time.monotonic()-hit[0]<POI_CACHE_TTL:return dict(hit[1])
+    return await _shared_metadata(('region', city), lambda: _resolve_region(city))
+
+
+async def _resolve_region(city):
     data = await _get_json('config/district',{'keywords':city,'subdistrict':0,'extensions':'base'})
     if not isinstance(data.get('districts',[]),list):raise AMapServiceError('invalid_response','地区服务返回格式异常')
     clean = lambda value: re.sub(r'(?:市|区|县)$','',value) if isinstance(value,str) else ''
@@ -409,6 +446,11 @@ async def geocode_address(address: str, city: str | None = None) -> dict:
     key = (address,city)
     hit = _geocode_cache.get(key)
     if hit and time.monotonic()-hit[0]<POI_CACHE_TTL:return deepcopy(hit[1])
+    return await _shared_metadata(('geocode', address, city), lambda: _geocode_address(address, city))
+
+
+async def _geocode_address(address, city):
+    key = (address, city)
     data = await _get_json('geocode/geo',{'address':address,**({'city':city} if city else {})})
     raw = data.get('geocodes',[])
     if not isinstance(raw,list):raise AMapServiceError('invalid_response','地址服务返回格式异常')
