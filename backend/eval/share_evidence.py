@@ -136,7 +136,7 @@ def summarize(sources, *, incomplete_usage_sources=(), public_cases=PUBLIC_CASES
                                             if key in ('planning', 'pricing', 'saving')},
                                  'provider_events': {key: number(value) for key, value in events.items() if key in EVENTS},
                                  'planning_events': {key: number(value, integer=True) for key, value in events.items()
-                                                     if key in {'agent_tool_rounds', 'agent_validation_failures', 'candidate_scope_pairs_shown'}},
+                                                     if key in {'agent_tool_rounds', 'agent_validation_failures', 'candidate_scope_pairs_shown', 'agent_prefetch_batches'}},
                                  'usage_coverage': 'known_incomplete' if path.resolve() in incomplete else 'instrumented_background_calls_only',
                                  'context': public_context(context)})
         limits = report.get('configured_limits') if isinstance(report, dict) else None

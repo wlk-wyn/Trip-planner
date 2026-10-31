@@ -155,7 +155,7 @@ async def _generate(request, run_id, progress):
     engine=os.getenv("PLANNER_ENGINE","agent")
     if engine=="agent":
         from ..agents.travel_agent import get_travel_agent
-        plan,_,_,_=await get_travel_agent().run(request,run_id=_checkpoint_namespace.get() or run_id,progress=progress)
+        plan,_,_,_=await get_travel_agent().run(request,run_id=_checkpoint_namespace.get() or run_id,progress=progress,prefetch=True)
         return plan
     if engine=="langgraph":
         from ..agents.langgraph_planner import get_langgraph_planner

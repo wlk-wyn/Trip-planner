@@ -1,3 +1,4 @@
 [
-  {"id":"latency-hz-main-stops-1d","city":"杭州","start_date":"2026-11-10","days":1,"transportation":"公共交通","accommodation":"经济型酒店","party_size":2,"room_count":1,"budget_mode":"deferred","preferences":["自然风光"],"free_text":"两个人轻松逛杭州，喜欢公园和湖边散步。最多两个主体景点，不把停车场和游客中心当成景点，保留早午晚三餐和休息。预算稍后再定。","expect":{"max_attractions_per_day":2}}
+  {"id":"latency-hz-main-stops-1d","city":"杭州","start_date":"2026-11-10","days":1,"transportation":"公共交通","accommodation":"经济型酒店","party_size":2,"room_count":1,"budget_mode":"deferred","preferences":["自然风光"],"free_text":"两个人轻松逛杭州，喜欢公园和湖边散步。最多两个主体景点，不把停车场和游客中心当成景点，保留早午晚三餐和休息。预算稍后再定。","expect":{"max_attractions_per_day":2}},
+  {"id":"latency-hz-theme-museums-1d","city":"杭州","start_date":"2026-11-10","days":1,"transportation":"公共交通","accommodation":"经济型酒店","party_size":2,"room_count":1,"budget_mode":"deferred","preferences":["历史文化"],"free_text":"","expect":{}}
 ]

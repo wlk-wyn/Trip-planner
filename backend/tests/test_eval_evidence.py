@@ -59,6 +59,14 @@ class ContextTests(unittest.TestCase):
 
 
 class ShareTests(unittest.TestCase):
+    def test_prefetch_numeric_event_is_shared_without_unknown_events(self):
+        row = public_row()
+        row['provider_events'].update(agent_prefetch_batches=1, private_prefetch_text='do-not-export')
+        result = self.export(row)
+        observation = result['sources'][0]['observations'][0]
+        self.assertEqual(observation['planning_events'], {'agent_prefetch_batches': 1})
+        self.assertNotIn('do-not-export', json.dumps(result))
+
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
         self.source=Path(self.temp.name)/'private-client@example.org.json'
