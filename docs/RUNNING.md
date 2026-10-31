@@ -186,6 +186,8 @@ docker compose --env-file deploy/.env -f compose.demo.yml up -d --build --wait -
 
 原报告是本地忽略产物，其他机器不存在时不能直接执行这一示例。工具仅接受与 `eval/demo_cases.json` 公开模板相符的请求，拒绝借用公开 ID 的私人需求与自定义攻略；公开摘要仅导出允许的字段。已审阅版本见 [eval/evidence/demo-observations.json](../backend/eval/evidence/demo-observations.json)。后续更换公开案例日期会产生新的模板指纹，不能修改旧报告来冒充新测试。新报告自动记录代码和运行上下文，旧报告缺少的字段继续保持未知；范围与限制见[评测](EVALUATION.md#可复查的公开摘要)。
 
+新增冻结的未来日期性能用例位于 `eval/latency_cases.json`。导出这组报告时使用 `--suite latency`，例如 `python -S -X utf8 -m eval.share_evidence --suite latency --source eval/results/load-20261031-210021.json --output var/latency-export.json`；同样必须使用新的输出文件名。可选模板只有代码中列出的 `demo` / `latency`，不能传任意私人用例路径。该组已有[脱敏观察](../backend/eval/evidence/latency-observation.json)，不与不同日期的历史样本混作严格前后对照。
+
 ## 备份与隔离演示验收
 
 一致性备份使用 SQLite backup API，新目标文件不允许覆盖，完成后做完整性检查。本地开发库的备份：

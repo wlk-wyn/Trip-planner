@@ -5,9 +5,46 @@ subsume an unrequested child; missing parents and explicit choices remain.
 """
 import math
 import re
+from datetime import datetime, timezone
 from .place_identity import normalized, parent_id
 
 FACILITY = re.compile(r'(?:停车场|停车库|售票处|售票厅|检票口|售票窗口|游客服务中心|游客中心|管理处|管理办公室|公共厕所|卫生间|出入口|入口|出口)(?:[（(][^）)]*[）)])?$')
+
+
+def requires_independent_stops(request):
+    return bool(re.search(r'(?:最多|每天|每日).{0,8}(?:主体|独立)景点|(?:避免|不要|不).{0,10}重复.{0,10}(?:景点|园内|附属)', request.free_text_input or ''))
+
+
+def candidate_scope_advice(pois, request, *, now=None):
+    """Surface cross-query parent facts BEFORE drafting; never remove a candidate."""
+    if not requires_independent_stops(request):
+        return None
+    from .fact_evidence import MAX_AGE_DAYS
+    now = now or datetime.now(timezone.utc)
+    by_id = {p.get('poi_id'): p for p in pois if p.get('poi_id')}
+    pairs = []
+    for child in by_id.values():
+        parent = by_id.get(parent_id(child.get('parent_poi_id'), child.get('poi_id')))
+        if not parent or not nearby_parent(child, parent):
+            continue
+        try:
+            stamp = datetime.fromisoformat(child.get('observed_at', '').replace('Z', '+00:00'))
+            if not stamp.tzinfo or not 0 <= (now-stamp).total_seconds() < MAX_AGE_DAYS['parent'] * 86400:
+                continue
+        except (ValueError, TypeError, AttributeError):
+            continue
+        visited, cursor = set(), child
+        while cursor and cursor.get('poi_id') not in visited:
+            visited.add(cursor.get('poi_id'))
+            cursor = by_id.get(parent_id(cursor.get('parent_poi_id'), cursor.get('poi_id')))
+        if cursor:
+            continue  # Cyclic provider metadata cannot establish containment.
+        pairs.append({'poi_id': child['poi_id'], 'parent_poi_id': parent['poi_id'],
+                      'explicitly_requested': explicit_choice(child, request)})
+    if not pairs:
+        return None
+    return {'observed_parent_pairs': pairs[:20],
+            'guidance': '这些是已查询到的地图登记关系，不代表入内或预约保证。同一天未点名的父子地点不要算作两个独立主体；明确点名、必去或跨日安排应保留。最多N个是上限，不必凑满，可少选主体并放慢游览；不能为减少地点而丢弃必去要求。'}
 
 
 def explicit_choice(poi, request=None, keyword=''):
@@ -108,9 +145,7 @@ def validate_initial_candidates(plan, request):
     # A same-day parent/child pair is not two independent main destinations.
     # Only enforce this when the user explicitly asks for main/independent stops;
     # retain named, required, locked visits and legitimate separate-day scopes.
-    text = request.free_text_input or ''
-    distinct = re.search(r'(?:最多|每天|每日).{0,8}(?:主体|独立)景点|(?:避免|不要|不).{0,10}重复.{0,10}(?:景点|园内|附属)', text)
-    if distinct:
+    if requires_independent_stops(request):
         for day, child, parent_day, parent, protected in _overlapping_places(plan, request):
             if day.date == parent_day.date and not protected:
                 raise ValueError(f'{child.name}登记属于{parent.name}，同一天不能把两者计为两个独立主体景点；请选择一个主体或用已查询的其他地点替换，保留用户明确必去地点')

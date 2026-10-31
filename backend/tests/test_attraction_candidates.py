@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime, timezone, timedelta
 from unittest.mock import AsyncMock, patch
 
-from app.services.attraction_candidates import select_candidates, overlap_issues, validate_initial_candidates
+from app.services.attraction_candidates import select_candidates, overlap_issues, validate_initial_candidates, candidate_scope_advice
 from app.services.amap_rest import _parse_pois
 from app.services.place_facts import apply_provider_facts
 from app.services.fact_evidence import reconcile_manual_facts
@@ -28,6 +28,27 @@ def nested():
 
 
 class AttractionCandidateTests(unittest.TestCase):
+    def test_cross_query_scope_hint_uses_provider_pairs_without_removing_candidates(self):
+        request=REQUEST.model_copy(update={'free_text_input':'每天最多两个主体景点'})
+        rows=[copy.deepcopy(ROOT),copy.deepcopy(CHILD)];original=copy.deepcopy(rows)
+        advice=candidate_scope_advice(rows,request)
+        self.assertEqual(advice['observed_parent_pairs'],[{'poi_id':CHILD['poi_id'],'parent_poi_id':ROOT['poi_id'],'explicitly_requested':False}])
+        self.assertIn('不必凑满',advice['guidance']);self.assertEqual(rows,original)
+
+    def test_scope_hint_keeps_explicit_and_strict_reference_exceptions(self):
+        for request in (REQUEST.model_copy(update={'free_text_input':'每天最多两个主体景点，必须去养心殿'}),
+                        REQUEST.model_copy(update={'free_text_input':'每天最多两个主体景点','reference_mode':'strict'})):
+            self.assertTrue(candidate_scope_advice([ROOT,CHILD],request)['observed_parent_pairs'][0]['explicitly_requested'])
+        self.assertIsNone(candidate_scope_advice([ROOT,CHILD],REQUEST))
+
+    def test_scope_hint_does_not_guess_undated_old_cyclic_or_distant_relationships(self):
+        request=REQUEST.model_copy(update={'free_text_input':'每天最多两个独立景点'})
+        for stamp in (None,'invalid',(datetime.now(timezone.utc)-timedelta(days=31)).isoformat(),
+                      (datetime.now(timezone.utc)+timedelta(days=1)).isoformat()):
+            self.assertIsNone(candidate_scope_advice([ROOT,{**CHILD,'observed_at':stamp}],request))
+        self.assertIsNone(candidate_scope_advice([{**ROOT,'parent_poi_id':CHILD['poi_id']},CHILD],request))
+        self.assertIsNone(candidate_scope_advice([{**ROOT,'coordinates':[120,30]},CHILD],request))
+        self.assertIsNone(candidate_scope_advice([CHILD],request))
     def test_real_parent_relationship_is_preserved_and_child_is_not_a_second_default_visit(self):
         rows=_parse_pois({'pois':[
             dict(id=ROOT['poi_id'],name=ROOT['name'],location='116.397029,39.917839',parent=[]),
@@ -182,6 +203,23 @@ class AttractionCandidateTests(unittest.TestCase):
 
 
 class CandidateToolTests(unittest.IsolatedAsyncioTestCase):
+    async def test_model_sees_cross_query_scope_before_writing_its_first_plan(self):
+        from langchain_core.messages import AIMessage, ToolMessage
+        class RecordingModel(FakeModel):
+            def __init__(self,responses): super().__init__(responses);self.seen=[]
+            async def ainvoke(self,messages): self.seen.append(messages);return await super().ainvoke(messages)
+        responses=[AIMessage(content='',tool_calls=[{'name':'search_attractions','args':{'keyword':'园区'},'id':'parent-call'}]),
+                   AIMessage(content='',tool_calls=[{'name':'search_attractions','args':{'keyword':'养心殿'},'id':'child-call'}]),
+                   AIMessage(content=json.dumps({'changed':True,'reply':'完成','plan':{'days':[{'attractions':[{'poi_id':ROOT['poi_id'],'visit_duration':90,'description':'参观'}],'meals':[]}]}}))]
+        model=RecordingModel(responses);agent=make_agent(model)
+        request=REQUEST.model_copy(update={'city':'北京','free_text_input':'每天最多两个主体景点'})
+        with patch('app.agents.travel_agent.search_pois',new=AsyncMock(side_effect=[[ROOT],[CHILD]])):
+            plan,*_=await agent.run(request)
+        prompt=model.seen[2][-1].content
+        self.assertIn('初稿前的已查询候选范围提示',prompt)
+        self.assertIn(CHILD['poi_id'],prompt);self.assertIn(ROOT['poi_id'],prompt)
+        self.assertEqual(sum(isinstance(m,ToolMessage) for m in model.seen[2]),2)
+        self.assertEqual(len(plan.days[0].attractions),1)
     async def test_imported_client_relationship_is_not_promoted_to_server_provider_evidence(self):
         import tempfile
         from pathlib import Path

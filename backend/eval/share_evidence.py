@@ -9,6 +9,7 @@ import re
 from .observation_context import file_digest, utc_stamp
 
 PUBLIC_CASES = Path(__file__).with_name('demo_cases.json')
+PUBLIC_SUITES = {'demo': PUBLIC_CASES, 'latency': Path(__file__).with_name('latency_cases.json')}
 NUMBERS = ('seconds', 'first_progress_seconds', 'model_calls', 'prompt_tokens', 'completion_tokens',
            'model_seconds', 'rule_errors', 'rule_warnings', 'nested_attraction_groups')
 FLAGS = ('schedule_passed', 'reference_checks_passed', 'official_hours_verified', 'booking_availability_verified')
@@ -134,6 +135,8 @@ def summarize(sources, *, incomplete_usage_sources=(), public_cases=PUBLIC_CASES
                                  'phases': {key: number(value) for key, value in (metrics.get('phases') or {}).items()
                                             if key in ('planning', 'pricing', 'saving')},
                                  'provider_events': {key: number(value) for key, value in events.items() if key in EVENTS},
+                                 'planning_events': {key: number(value, integer=True) for key, value in events.items()
+                                                     if key in {'agent_tool_rounds', 'agent_validation_failures', 'candidate_scope_pairs_shown'}},
                                  'usage_coverage': 'known_incomplete' if path.resolve() in incomplete else 'instrumented_background_calls_only',
                                  'context': public_context(context)})
         limits = report.get('configured_limits') if isinstance(report, dict) else None
@@ -157,8 +160,9 @@ def main():
     parser.add_argument('--source', type=Path, action='append', required=True)
     parser.add_argument('--incomplete-usage-source', type=Path, action='append', default=[])
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--suite', choices=tuple(PUBLIC_SUITES), default='demo')
     args = parser.parse_args()
-    result = summarize(args.source, incomplete_usage_sources=args.incomplete_usage_source)
+    result = summarize(args.source, incomplete_usage_sources=args.incomplete_usage_source, public_cases=PUBLIC_SUITES[args.suite])
     args.output.parent.mkdir(parents=True, exist_ok=True)
     # Never overwrite previously reviewed evidence by accident.
     with args.output.open('x', encoding='utf-8', newline='\n') as output:

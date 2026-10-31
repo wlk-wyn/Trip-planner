@@ -20,7 +20,7 @@ from langgraph.prebuilt import ToolNode
 
 from ..models.schemas import TripPlan, TripRequest, PlanPatch
 from ..services.plan_patch import apply_patch
-from ..services.attraction_candidates import select_candidates, validate_initial_candidates
+from ..services.attraction_candidates import select_candidates, validate_initial_candidates, candidate_scope_advice
 from ..services.amap_rest import get_forecast, search_pois
 from .langgraph_planner import _parse_plan_json, get_langgraph_planner
 from ..services.reference_service import normalized
@@ -547,11 +547,20 @@ reorder 用 order=[该类全部 item_id]；update_day 可填 start_time/end_time
             if progress:
                 await progress("根据校验结果修正行程" if repairing else "根据查询结果安排行程" if state.get("tool_rounds") else "理解需求并选择下一步")
             messages = [SystemMessage(content=AGENT_SYSTEM + revision_system), *model_visible_messages(state["messages"])]
+            if not is_revision:
+                advice = candidate_scope_advice(_evidence(state['messages'], None).get('by_id', {}).get('attractions', {}).values(), request)
+                if advice:
+                    # Keep the full tool history and its cacheable prefix; add only a compact planning hint.
+                    messages.append(HumanMessage(content='初稿前的已查询候选范围提示：' + json.dumps(advice, ensure_ascii=False)))
+                    from ..services.observability import record_event
+                    record_event('candidate_scope_pairs_shown', len(advice['observed_parent_pairs']))
             # Day-by-day progress only makes sense while a full new itinerary is being written.
             response = await call_model(model, messages, None if is_revision or repairing else progress)
             return {"messages": [response]}
 
         async def tools_node(state: AgentState) -> dict:
+            from ..services.observability import record_event
+            record_event('agent_tool_rounds')
             if progress:
                 calls = getattr(state["messages"][-1], "tool_calls", None) or []
                 keywords = [str(c.get("args", {}).get("keyword", "")) for c in calls if c.get("args", {}).get("keyword")]
@@ -709,6 +718,8 @@ reorder 用 order=[该类全部 item_id]；update_day 可填 start_time/end_time
                 return {**self._settle_conflicts(state, plan, working, reply, request, patchable=not current_plan), 'meal_repair_attempts': meal_attempts,
                         'density_reviewed':density_reviewed}
             except (ValueError, TypeError, KeyError) as exc:
+                from ..services.observability import record_event
+                record_event('agent_validation_failures')
                 repairs = state.get("repairs", 0) + 1
                 if repairs > MAX_REPAIRS:
                     if not is_revision and state.get('draft') is not None:
