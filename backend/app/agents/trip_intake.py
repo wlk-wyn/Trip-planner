@@ -3,6 +3,7 @@
 import json
 import re
 from datetime import date, timedelta
+from ..services.trip_dates import planning_today
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
@@ -131,7 +132,7 @@ def normalize_intake(raw: dict, today: date, user_texts=None) -> TripIntakeData:
 
 async def interpret_trip_intake(history: list[ChatTurn]) -> TripIntakeData:
     """Extract the latest intent from all turns, including corrections."""
-    today = date.today()
+    today = planning_today()
     system = SystemMessage(content=f"""你是旅行规划 Agent 的需求理解助手。
 从对话中提取用户最终确认的意图；若后文更改了前文，以最后的要求为准。助手先前的追问不是用户确认的事实。city 只能是旅行目的地，不能把“从上海出发”之类的出发地当作目的地。
 只输出 JSON 对象，字段：city, start_date, end_date, travel_days, transportation, accommodation, preferences, free_text_input, party_size, room_count, budget_amount, budget_basis, budget_coverage, cost_evidence。

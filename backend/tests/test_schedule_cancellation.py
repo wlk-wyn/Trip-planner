@@ -2,6 +2,7 @@
 import asyncio
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -190,7 +191,8 @@ class ScheduleCancellationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(s.duration_minutes is None for s in plan.days[0].schedule.segments))
         self.assertTrue(all('超时' in s.note for s in plan.days[0].schedule.segments))
 
-    async def test_api_cancel_drains_requests_and_does_not_save_a_partial_trip(self):
+    @patch('app.services.trip_dates.planning_today', return_value=date(2026, 10, 3))
+    async def test_api_cancel_drains_requests_and_does_not_save_a_partial_trip(self, _today):
         entered=asyncio.Event();active=set();requests=[]
         async def provider(*args):
             task=asyncio.current_task();active.add(task);requests.append(task)

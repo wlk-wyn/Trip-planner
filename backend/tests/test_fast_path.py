@@ -2,6 +2,7 @@
 import json
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
@@ -133,7 +134,8 @@ if __name__ == "__main__":
 
 
 class CreateRunApiTests(unittest.IsolatedAsyncioTestCase):
-    async def test_post_then_stream_events_until_trip_is_saved(self):
+    @patch('app.services.trip_dates.planning_today', return_value=date(2026, 10, 3))
+    async def test_post_then_stream_events_until_trip_is_saved(self, _today):
         from fastapi import FastAPI
         from httpx import ASGITransport, AsyncClient
         from app.api.routes import saved_trips

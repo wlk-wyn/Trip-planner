@@ -99,6 +99,11 @@ async def plan_trip(request: TripRequest):
     Returns:
         旅行计划响应
     """
+    from ...services.trip_dates import validate_new_trip_dates
+    try:
+        validate_new_trip_dates(request)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
     try:
         print(f"\n{'='*60}")
         print(f"📥 收到旅行规划请求 (引擎: {PLANNER_ENGINE})")

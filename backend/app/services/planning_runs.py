@@ -120,8 +120,12 @@ def start_run(repo, owner, trip_id, body, *, schedule=True):
     return read_run(repo,owner,run_id)
 
 
-def start_create_run(repo, owner, request, request_id, *, schedule=True):
-    """Queue a new-trip generation; on success the trip is created in the same transaction."""
+def start_create_run(repo, owner, request, request_id, *, schedule=True, validate_dates=False):
+    """Queue new generation; public enqueue validates dates after idempotency.
+
+    Internal offline replays can retain frozen historical cases. Never expose
+    validate_dates as a client choice or revalidate an already accepted job.
+    """
     run_id=request_id
     body={"kind":"create","request_id":request_id,"request":request}
     stamp=now()
@@ -132,6 +136,9 @@ def start_create_run(repo, owner, request, request_id, *, schedule=True):
             if existing["owner"]!=owner or json.loads(existing["payload"])["body"]!=body:
                 raise ValueError("任务标识已用于其他请求")
         else:
+            if validate_dates:
+                from .trip_dates import validate_new_trip_dates
+                validate_new_trip_dates(TripRequest.model_validate(request))
             require_capacity(db, owner, get_settings())
             db.execute("INSERT INTO planning_runs(id,owner,trip_id,base_version,kind,status,stage,payload,created_at,updated_at) VALUES (?,?,'',0,'create','queued','准备任务',?,?,?)",
                        (run_id,owner,json.dumps({"body":body},ensure_ascii=False),stamp,stamp))
@@ -140,7 +147,7 @@ def start_create_run(repo, owner, request, request_id, *, schedule=True):
 
 
 async def enqueue_create_run(repo, owner, request, request_id):
-    result = await database_call(start_create_run, repo, owner, request, request_id, schedule=False)
+    result = await database_call(start_create_run, repo, owner, request, request_id, schedule=False, validate_dates=True)
     if result['status'] not in TERMINAL: launch(repo, owner, result['id'])
     return result
 

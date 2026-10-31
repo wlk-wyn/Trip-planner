@@ -4,7 +4,7 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
@@ -109,7 +109,8 @@ class AdmissionTests(IsolatedAsyncioTestCase):
         replacement=claim(self.repo,self.owner,run['id'],ttl=60,capacity=2,max_attempts=3)
         self.assertIsNotNone(replacement);self.assertNotEqual(replacement,token)
 
-    async def test_locked_submit_yields_the_event_loop_and_acknowledges_after_commit(self):
+    @patch('app.services.trip_dates.planning_today', return_value=date(2026, 10, 3))
+    async def test_locked_submit_yields_the_event_loop_and_acknowledges_after_commit(self, _today):
         entered,release=threading.Event(),threading.Event()
         def writer():
             with self.repo.connect() as db:
@@ -126,7 +127,8 @@ class AdmissionTests(IsolatedAsyncioTestCase):
         self.launch.assert_called_once_with(self.repo,self.owner,run['id'])
         self.assertEqual(len(self.rows()),1)
 
-    async def test_api_rejects_overload_with_retry_header_and_keeps_existing_request_readable(self):
+    @patch('app.services.trip_dates.planning_today', return_value=date(2026, 10, 3))
+    async def test_api_rejects_overload_with_retry_header_and_keeps_existing_request_readable(self, _today):
         app=FastAPI();app.include_router(saved_trips.router,prefix='/api')
         app.dependency_overrides[saved_trips.repository]=lambda:self.repo
         async with AsyncClient(transport=ASGITransport(app=app),base_url='http://test',headers={'X-Trip-Owner':self.owner}) as client:

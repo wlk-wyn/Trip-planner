@@ -218,6 +218,7 @@ import { readApiJson } from '@/utils/httpResponse'
 import { runMissing } from '@/utils/serviceError'
 import { connectPlan, readPendingPlan, clearPendingPlan, PENDING_PLAN_KEY, type PendingPlan } from '@/utils/pendingPlan'
 import type { TripFormDraft } from '@/utils/tripDraft'
+import { newTripDateError, validTripDate, planningToday } from '@/utils/tripDates'
 import ReferenceCards from '@/components/ReferenceCards.vue'
 import TripLibrary from '@/components/TripLibrary.vue'
 import RunSummary from '@/components/RunSummary.vue'
@@ -254,7 +255,7 @@ function chooseTravelScene(scene: typeof travelScenes[number]) {
   if (!formData.city.trim()) formData.city = scene.city
   if (!formData.start_date && !formData.end_date) {
     // A future Tuesday avoids a permanently stale demo date and common Monday closures.
-    const tomorrow = dayjs().startOf('day').add(1, 'day')
+    const tomorrow = dayjs(planningToday()).add(1, 'day')
     const start = tomorrow.add((2 - tomorrow.day() + 7) % 7, 'day')
     formData.start_date = start
     formData.end_date = start.add(scene.days - 1, 'day')
@@ -263,7 +264,7 @@ function chooseTravelScene(scene: typeof travelScenes[number]) {
   sceneHint.value = '主题已填入。请确认城市、日期和人数描述，再点击“开始规划”；已有设置和攻略会保留。'
   document.getElementById('trip-idea')?.focus()
 }
-const disabledDate = (current: Dayjs) => current.isBefore(dayjs().startOf('day'))
+const disabledDate = (current: Dayjs) => current.format('YYYY-MM-DD') < planningToday()
 const tripIdea = ref('')
 const intakeHistory = ref<ChatTurn[]>([])
 const intakeResult = ref<TripIntakeData | null>(null)
@@ -327,7 +328,7 @@ intakeHistory.value = Array.isArray(draft.intake_history) ? draft.intake_history
 const pickerValue = (value: unknown) => (value ?? undefined) as Dayjs | undefined
 const setDate = (key: 'start_date' | 'end_date', value: unknown) => { formData[key] = value ? dayjs(value as Dayjs) : null }
 const draftDate = (value: unknown): Dayjs | null =>
-  typeof value === 'string' && dayjs(value).isValid() ? dayjs(value) : null
+  validTripDate(value) ? dayjs(value) : null
 
 const formData = reactive<TripFormDraft>({
   city: draft.city || '',
@@ -764,6 +765,8 @@ const handleSubmit = async () => {
     message.error('请选择日期')
     return
   }
+  const dateError = newTripDateError(formData.start_date.format('YYYY-MM-DD'), formData.end_date.format('YYYY-MM-DD'), formData.travel_days)
+  if (dateError) { message.error(dateError); return }
 
   planningStage.value = '正在提取攻略地点'
   if (pasteText.value.trim() || referenceSources.value.length) referenceOpen.value = true

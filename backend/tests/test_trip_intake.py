@@ -74,9 +74,7 @@ class TripIntakeModelTests(unittest.IsolatedAsyncioTestCase):
             ChatTurn(role="user", content="改去杭州，10月3日出发玩两天"),
         ]
         with patch("app.agents.trip_intake.get_langgraph_planner", return_value=model), \
-             patch("app.agents.trip_intake.date") as mock_date:
-            mock_date.today.return_value = date(2026, 9, 30)
-            mock_date.fromisoformat.side_effect = date.fromisoformat
+             patch("app.agents.trip_intake.planning_today", return_value=date(2026, 9, 30)):
             result = await interpret_trip_intake(turns)
         self.assertEqual(result.city, "杭州")
         self.assertTrue(result.ready)
