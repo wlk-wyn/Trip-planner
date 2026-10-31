@@ -5,13 +5,15 @@
       <dl>
         <div v-if="run.metrics.queue_seconds != null"><dt>开始前等待</dt><dd>{{ durationText(run.metrics.queue_seconds) }}</dd></div>
         <div v-for="row in phaseRows(run.metrics)" :key="row.label"><dt>{{ row.label }}</dt><dd>{{ row.value }}</dd></div>
-        <div><dt>模型调用</dt><dd>{{ run.metrics.model.calls }} 次<span v-if="run.metrics.model.failed_calls"> · {{ run.metrics.model.failed_calls }} 次未完成</span></dd></div>
+        <div><dt>模型调用</dt><dd>{{ run.metrics.model.calls }} 次<span v-if="run.metrics.model.in_flight"> · {{ run.metrics.model.in_flight }} 次等待响应</span><span v-if="run.metrics.model.failed_calls"> · {{ run.metrics.model.failed_calls }} 次未完成</span></dd></div>
+        <div><dt>模型累计用时</dt><dd>{{ durationText(run.metrics.model.seconds) }}</dd></div>
         <div><dt>输入 Token</dt><dd>{{ tokensText(run.metrics.model.input_tokens, run.metrics.model.reported_input_tokens, run.metrics.model.input_tokens_reported_calls, run.metrics.model.calls) }}</dd></div>
         <div><dt>输出 Token</dt><dd>{{ tokensText(run.metrics.model.output_tokens, run.metrics.model.reported_output_tokens, run.metrics.model.output_tokens_reported_calls, run.metrics.model.calls) }}</dd></div>
       </dl>
       <p v-if="run.metrics.attempt > 1">这是恢复后的第 {{ run.metrics.attempt }} 次处理，未合并此前中断的用量。</p>
       <p v-if="run.status === 'cancelled' || run.metrics.model.in_flight">记录可能尚不完整，以最后保存的统计为准。</p>
-      <p>仅统计当前后台任务，不含提交前的需求理解或独立推荐。阶段耗时已包含模型与交通查询等待；Token 以服务商回传为准，未回传不代表免费，此处不是费用账单。</p>
+      <p v-if="run.status === 'running'">执行中的统计会定期刷新，Token 通常在单次调用结束后回传。</p>
+      <p>仅统计当前后台任务，不含提交前的需求理解或独立推荐。阶段耗时已包含模型与交通查询等待；模型累计用时含并行调用，不能与阶段时间相加。Token 以服务商回传为准，未回传不代表免费，此处不是费用账单。</p>
     </div>
   </details>
 </template>

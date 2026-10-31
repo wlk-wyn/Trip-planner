@@ -22,6 +22,7 @@ _checkpoint_namespace = ContextVar('planning_checkpoint_namespace', default=None
 logger = logging.getLogger(__name__)
 _listeners: dict[str, dict] = {}
 TERMINAL = {"succeeded", "failed", "conflict", "cancelled"}
+METRICS_INTERVAL_SECONDS = 2
 
 
 def subscribe(run_id):
@@ -299,15 +300,36 @@ async def _execute_claimed(repo,owner,run_id,lease_token):
 async def _execute_observed(repo,owner,run_id,lease_token,row):
     payload=json.loads(row["payload"]); body=payload["body"]; current=payload.get("current")
     namespace_token = _checkpoint_namespace.set(f"{run_id}:attempt:{row['attempt_count']}")
-    def write_progress(stage,queries):
-        owned_update(repo, owner, run_id, lease_token, {'stage':stage, 'queries':queries, 'updated_at':now(), 'metrics':json.dumps(usage_snapshot())})
     progress_lock = asyncio.Lock()
     async def progress(stage,queries=0,total=0):
         # Cached route results can complete together. Serialize writes so a slow
         # earlier SQLite write cannot overwrite a later progress update.
         async with progress_lock:
-            await database_call(write_progress,stage,queries)
+            # Snapshot shared counters on the event loop, before dispatching SQL
+            # to a worker thread that could otherwise race concurrent tool updates.
+            values = {'stage':stage, 'queries':queries, 'updated_at':now(), 'metrics':json.dumps(usage_snapshot())}
+            await database_call(owned_update, repo, owner, run_id, lease_token, values)
             notify(run_id)
+
+    async def publish_metrics():
+        try:
+            while True:
+                await asyncio.sleep(METRICS_INTERVAL_SECONDS)
+                async with progress_lock:
+                    values = {'metrics':json.dumps(usage_snapshot()), 'updated_at':now()}
+                    await database_call(owned_update, repo, owner, run_id, lease_token, values)
+                    notify(run_id)
+        except RunLeaseLost:
+            # A final commit, cancellation or a newer owner wins over this tick.
+            return
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            # Observation is best effort; the separate lease heartbeat governs
+            # execution ownership. Never fail a plan just because metrics failed.
+            logger.warning('Live planning metrics stopped: %s', type(exc).__name__)
+
+    publisher = asyncio.create_task(publish_metrics(), name='planning-metrics-publisher')
     try:
         if body["kind"]=="create":
             await execute_create(repo,owner,run_id,payload,progress,lease_token)
@@ -365,6 +387,8 @@ async def _execute_observed(repo,owner,run_id,lease_token,row):
         error=str(exc) if isinstance(exc,(VersionConflict,ValueError)) else mapped[1] if mapped else fallback
         owned_update(repo,owner,run_id,lease_token,{'status':status,'stage':'未完成','error':error[:500],'updated_at':now(),'metrics':json.dumps(usage_snapshot())})
     finally:
+        publisher.cancel()
+        await asyncio.gather(publisher, return_exceptions=True)
         _checkpoint_namespace.reset(namespace_token)
         notify(run_id)
 

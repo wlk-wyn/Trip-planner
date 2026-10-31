@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
+from contextlib import ExitStack
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
@@ -182,3 +183,100 @@ class DurableUsageTests(IsolatedAsyncioTestCase):
             owned_update(self.repo, self.owner, id, 'wrong-token', {'metrics': '{}'})
         owned_update(self.repo, self.owner, id, token, {'metrics': '{"attempt":0,"model":{"calls":999}}'})
         self.assertIsNone(jobs.read_run(self.repo, self.owner, id)['metrics'])
+
+
+class LiveUsageTests(IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.repo = TripRepository(Path(self.temp.name) / 'trips.sqlite3')
+        self.owner = str(uuid4())
+        self.entered, self.finish = asyncio.Event(), asyncio.Event()
+        self.work = None
+        self.patches = ExitStack()
+        self.patches.enter_context(patch.object(jobs, 'METRICS_INTERVAL_SECONDS', .01))
+        self.patches.enter_context(patch.object(jobs, '_estimate_tickets', new=AsyncMock()))
+
+        async def pending(*args):
+            self.entered.set()
+            await self.finish.wait()
+            return SimpleNamespace(response_metadata={'token_usage': {'prompt_tokens': 10, 'completion_tokens': 2}}, usage_metadata={})
+
+        async def generate(request, run_id, progress):
+            await progress('等待模型响应', 7, 10)
+            await call_model(SimpleNamespace(ainvoke=pending), [])
+            return TripPlan.model_validate(PLAN)
+
+        self.patches.enter_context(patch.object(jobs, '_generate', side_effect=generate))
+        with patch.object(jobs, 'launch'):
+            self.id = jobs.start_create_run(self.repo, self.owner, REQUEST.model_dump(), str(uuid4()))['id']
+
+    async def asyncTearDown(self):
+        if self.work and not self.work.done():
+            self.work.cancel()
+        if self.work:
+            await asyncio.gather(self.work, return_exceptions=True)
+        self.patches.close()
+        self.temp.cleanup()
+
+    async def until(self, predicate):
+        async with asyncio.timeout(3):
+            while not predicate():
+                await asyncio.sleep(.005)
+
+    def read(self):
+        return jobs.read_run(self.repo, self.owner, self.id)
+
+    async def start(self):
+        self.work = asyncio.create_task(jobs.execute(self.repo, self.owner, self.id))
+        await asyncio.wait_for(self.entered.wait(), 3)
+
+    async def test_long_call_publishes_live_counters_without_changing_stage_then_preserves_final_usage(self):
+        await self.start()
+        await self.until(lambda: (self.read().get('metrics') or {}).get('model', {}).get('in_flight') == 1)
+        live = self.read()
+        self.assertEqual(live['status'], 'running')
+        self.assertEqual(live['stage'], '等待模型响应')
+        self.assertEqual(live['queries'], 7)
+        self.assertEqual(live['metrics']['model']['calls'], 1)
+        self.assertIsNone(live['metrics']['model']['input_tokens'])
+        self.assertGreater(live['metrics']['phases']['planning'], 0)
+        first_seconds = live['metrics']['processing_seconds']
+        await self.until(lambda: self.read()['metrics']['processing_seconds'] > first_seconds)
+        self.finish.set()
+        await asyncio.wait_for(self.work, 3)
+        final = self.read()
+        self.assertEqual(final['status'], 'succeeded')
+        self.assertEqual(final['metrics']['model']['input_tokens'], 10)
+        self.assertEqual(final['metrics']['model']['in_flight'], 0)
+        self.assertFalse(any(t.get_name() == 'planning-metrics-publisher' for t in asyncio.all_tasks()))
+
+    async def test_cancelled_row_cannot_be_overwritten_by_late_metrics_or_model(self):
+        await self.start()
+        await self.until(lambda: (self.read().get('metrics') or {}).get('model', {}).get('in_flight') == 1)
+        jobs.cancel_run(self.repo, self.owner, self.id)
+        cancelled = self.read()
+        await self.until(lambda: not any(t.get_name() == 'planning-metrics-publisher' for t in asyncio.all_tasks()))
+        self.assertEqual(self.read()['metrics'], cancelled['metrics'])
+        self.finish.set()
+        await asyncio.wait_for(self.work, 3)
+        self.assertEqual(self.read()['status'], 'cancelled')
+        self.assertEqual(self.repo.list(self.owner), [])
+
+    async def test_metrics_write_failure_is_best_effort_and_does_not_fail_plan(self):
+        original = jobs.owned_update
+        failures = []
+
+        def unavailable(repo, owner, run_id, token, values):
+            if set(values) == {'metrics', 'updated_at'}:
+                failures.append(True)
+                raise OSError('private observation failure')
+            return original(repo, owner, run_id, token, values)
+
+        with patch.object(jobs, 'owned_update', side_effect=unavailable), self.assertLogs(jobs.logger, level='WARNING') as logs:
+            await self.start()
+            await self.until(lambda: bool(failures))
+            self.finish.set()
+            await asyncio.wait_for(self.work, 3)
+        self.assertNotIn('private observation failure', str(logs.output))
+        self.assertEqual(self.read()['status'], 'succeeded')
+        self.assertEqual(self.read()['metrics']['model']['input_tokens'], 10)

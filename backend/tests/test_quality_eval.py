@@ -166,7 +166,8 @@ class FullPipelineEvalTests(unittest.IsolatedAsyncioTestCase):
         real_thread = asyncio.to_thread
         committed = []
         async def reordered(fn, *args, **kwargs):
-            stage = args[0] if fn.__name__ == 'write_progress' else ''
+            # Delay the actual progress payload, independent of helper naming.
+            stage = args[-1].get('stage', '') if fn is jobs.owned_update and args and isinstance(args[-1], dict) else ''
             if stage == 'route-1':
                 entered.set(); await release.wait()
             result = await real_thread(fn, *args, **kwargs)
