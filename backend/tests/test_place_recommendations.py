@@ -1,4 +1,7 @@
 import unittest
+import asyncio
+import copy
+import json
 from unittest.mock import AsyncMock, patch
 from types import SimpleNamespace
 from langchain_core.messages import AIMessage
@@ -8,6 +11,66 @@ from app.models.schemas import Location
 POIS = [{"poi_id": "map-1", "name": "测试博物馆", "address": "测试路1号", "coordinates": [116.4,39.9], "category": "博物馆"}, {"poi_id": "map-2", "name": "已安排地点", "address": "测试路2号", "coordinates": [116.41,39.9], "category": "博物馆"}]
 
 class PlaceRecommendationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ranking_omits_images_without_losing_candidate_facts_or_mutating_sources(self):
+        row={**POIS[0],'photos':['https://example.com/'+'x'*1000],'image_url':'https://example.com/large.jpg','avg_cost':0,'open_hours':'09:00-17:00','observed_at':'2026-11-04T00:00:00Z'}
+        before=copy.deepcopy(row)
+        model=SimpleNamespace(ainvoke=AsyncMock(return_value=AIMessage(content='{"recommendations":[{"poi_id":"map-1"}]}')))
+        with patch('app.services.place_recommendations.search_pois',new=AsyncMock(return_value=[row])):
+            result=await recommend_places('北京','attraction','博物馆','第一天',None,[],model)
+        sent=json.loads(model.ainvoke.call_args.args[0][1].content)['candidates'][0]
+        self.assertEqual(sent,{key:value for key,value in row.items() if key not in {'photos','image_url'}})
+        self.assertEqual(result[0]['poi_id'],row['poi_id'])
+        self.assertEqual(row,before)
+
+    async def test_independent_searches_overlap_but_budget_and_merge_order_remain_deterministic(self):
+        from test_travel_agent import FakeModel
+        entered=set();both=asyncio.Event();second_done=asyncio.Event()
+        async def search(city,keyword,*args,**kwargs):
+            if keyword=='景点':return POIS
+            entered.add(keyword)
+            if len(entered)==2:both.set()
+            await asyncio.wait_for(both.wait(),2)
+            if keyword=='第一项':await second_done.wait()
+            else:second_done.set()
+            return [{'poi_id':'shared','name':keyword,'address':'合成地址','coordinates':[116.4,39.9],'photos':['https://example.com/image.jpg']}]
+        class RecordingModel(FakeModel):
+            async def ainvoke(self,messages):
+                self.seen=list(messages)
+                return await super().ainvoke(messages)
+        calls=[{'name':'search_more','args':{'keyword':word,'nearby':False},'id':str(i)} for i,word in enumerate(['第一项','第二项','第三项'])]
+        calls.insert(0,{'name':'search_more','args':{'keyword':[]},'id':'invalid'})
+        model=RecordingModel([AIMessage(content='',tool_calls=calls),AIMessage(content='{"recommendations":[{"poi_id":"shared"}]}')])
+        with patch('app.services.place_recommendations.search_pois',side_effect=search) as query:
+            result=await recommend_places('北京','attraction','散步','第一天',None,[],model)
+        self.assertEqual(entered,{'第一项','第二项'})
+        self.assertEqual(query.await_count,3) # Initial retrieval plus two supplemental requests.
+        self.assertEqual(result[0]['name'],'第二项')
+        outputs=model.seen[-4:]
+        self.assertEqual([m.tool_call_id for m in outputs],['invalid','0','1','2'])
+        self.assertIn('参数无效',outputs[0].content)
+        self.assertIn('预算已用尽',outputs[-1].content)
+        self.assertTrue(all('photos' not in message.content for message in outputs))
+
+    async def test_cancellation_drains_both_owned_searches(self):
+        from test_travel_agent import FakeModel
+        entered=set();finished=set();both=asyncio.Event()
+        async def search(city,keyword,*args,**kwargs):
+            if keyword=='景点':return POIS
+            entered.add(keyword)
+            if len(entered)==2:both.set()
+            try:await asyncio.Event().wait()
+            finally:finished.add(keyword)
+        model=FakeModel([AIMessage(content='',tool_calls=[{'name':'search_more','args':{'keyword':word,'nearby':False},'id':word} for word in ['一','二']])])
+        with patch('app.services.place_recommendations.search_pois',side_effect=search):
+            task=asyncio.create_task(recommend_places('北京','attraction','散步','',None,[],model))
+            try:
+                await asyncio.wait_for(both.wait(),2)
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):await task
+                self.assertEqual(finished,entered)
+            finally:
+                task.cancel();await asyncio.gather(task,return_exceptions=True)
+
     async def test_ignores_invented_ids_and_preserves_map_identity(self):
         model = SimpleNamespace(ainvoke=AsyncMock(return_value=AIMessage(content='{"recommendations":[{"poi_id":"invented","reason":"假地点"},{"poi_id":"map-1","name":"假名","reason":"人文游览备选"},{"poi_id":"map-1"},{"poi_id":"map-2"}]}')))
         with patch("app.services.place_recommendations.search_pois", new=AsyncMock(return_value=POIS)) as query:
