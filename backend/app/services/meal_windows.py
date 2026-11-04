@@ -139,12 +139,17 @@ async def repair_meal_windows(plan, request, validator, attempted=None, progress
             if not anchor:
                 continue
             attempts.append(key)
+            from .observability import record_event
+            record_event('meal_repair_search_contexts')
+            for reason, applies in (('hours', hours_problem), ('missing_route', include_missing_routes and bool(missing)), ('timing', timing_problem)):
+                if applies: record_event(f'meal_repair_reason_{reason}')
             if progress:
                 await progress(f'寻找{"交通与时间更合适的" if missing or timing_problem else "营业时段合适的"}{dict(breakfast="早餐", lunch="午餐", dinner="晚餐").get(meal.type, "餐厅")}')
             try:
                 pois = await search_nearby_restaurants(anchor.longitude, anchor.latitude,
                     '早餐' if meal.type == 'breakfast' else '', radius=1500, category='050000' if meal.type == 'breakfast' else '050100')
             except Exception:
+                record_event('meal_repair_search_failures')
                 continue
             choices = []
             used = {m.poi_id for d in result.days for m in d.meals if m.poi_id}
@@ -158,6 +163,7 @@ async def repair_meal_windows(plan, request, validator, attempted=None, progress
                 if distance is not None and poi.get('poi_id') and poi.get('name') and poi['poi_id'] not in used and usable_hours:
                     choices.append((distance, poi))
             for _, poi in sorted(choices, key=lambda row: row[0])[:MAX_CANDIDATES]:
+                record_event('meal_repair_proposals_checked')
                 replacement = Meal(**{**meal.model_dump(), 'place_id': '', 'name': '', 'restaurant': poi['name'], 'poi_id': poi['poi_id'],
                     'address': poi.get('address', ''), 'location': Location(longitude=poi['coordinates'][0], latitude=poi['coordinates'][1]),
                     'open_hours': poi.get('open_hours'), 'estimated_cost': None, 'cost_status': 'unknown', 'cost_source': '',
@@ -202,6 +208,7 @@ async def repair_meal_windows(plan, request, validator, attempted=None, progress
                         and timing_ok
                         and _no_worse(day, candidate, meal.restaurant or meal.name)):
                     result.days[day_index] = candidate
+                    record_event('meal_repair_accepted')
                     break
     return result, attempts
 

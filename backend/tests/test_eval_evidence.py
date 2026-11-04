@@ -59,6 +59,14 @@ class ContextTests(unittest.TestCase):
 
 
 class ShareTests(unittest.TestCase):
+    def test_meal_repair_exports_only_numeric_reason_counters(self):
+        row=public_row()
+        row['provider_events'].update(meal_repair_search_contexts=1,meal_repair_reason_hours=1,
+                                      meal_repair_accepted=1,private_restaurant='do-not-export')
+        observation=self.export(row)['sources'][0]['observations'][0]
+        self.assertEqual(observation['provider_events']['meal_repair_reason_hours'],1)
+        self.assertEqual(observation['provider_events']['meal_repair_accepted'],1)
+        self.assertNotIn('do-not-export',json.dumps(observation))
     def test_prefetch_numeric_event_is_shared_without_unknown_events(self):
         row = public_row()
         row['provider_events'].update(agent_prefetch_batches=1, private_prefetch_text='do-not-export')

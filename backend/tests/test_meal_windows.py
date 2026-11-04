@@ -7,6 +7,7 @@ from app.services.meal_windows import repair_meal_windows, repair_final_meals, p
 from app.services.schedule_validator import validate_schedule
 from test_schedule import sample
 from test_travel_agent import REQUEST
+from app.services.observability import usage_scope
 
 
 class MealWindowTests(unittest.IsolatedAsyncioTestCase):
@@ -19,11 +20,13 @@ class MealWindowTests(unittest.IsolatedAsyncioTestCase):
                 raise asyncio.TimeoutError()
             return real_wait_for(awaitable,timeout)
         with patch('app.services.meal_windows.search_nearby_restaurants',new=AsyncMock(return_value=[self.candidate()])), \
-             patch('app.services.meal_windows.asyncio.wait_for',side_effect=limited):
+             patch('app.services.meal_windows.asyncio.wait_for',side_effect=limited), usage_scope() as usage:
             fixed,notes=await repair_final_meals(plan,REQUEST,self.validate)
         self.assertEqual(fixed.days[0].meals[0].poi_id,'new')
         self.assertEqual(fixed.days[0].schedule.status,'feasible')
         self.assertTrue(notes)
+        self.assertEqual(usage['events']['meal_repair_reason_hours'],1)
+        self.assertEqual(usage['events']['meal_repair_accepted'],1)
 
     async def late_lunch_fixture(self, duration=240, dinner=False):
         plan=sample(2 if dinner else 1);day=plan.days[0]
@@ -44,7 +47,7 @@ class MealWindowTests(unittest.IsolatedAsyncioTestCase):
     async def test_nearer_lunch_preserves_visit_time_and_uses_new_arrival_for_hours(self):
         plan,checker=await self.late_lunch_fixture();before=plan.model_dump()
         poi=self.candidate(name='附近午餐店',open_hours='09:00-14:30')
-        with patch('app.services.meal_windows.search_nearby_restaurants',new=AsyncMock(return_value=[poi])) as query:
+        with patch('app.services.meal_windows.search_nearby_restaurants',new=AsyncMock(return_value=[poi])) as query, usage_scope() as usage:
             fixed,_=await repair_meal_windows(plan,REQUEST,checker,include_timing=True)
         query.assert_awaited_once()
         lunch=next(i for i in fixed.days[0].schedule.items if i.kind=='meal')
@@ -52,6 +55,8 @@ class MealWindowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fixed.days[0].attractions,plan.days[0].attractions)
         self.assertEqual(fixed.days[0].meals[0].poi_id,'new')
         self.assertEqual(plan.model_dump(),before)
+        self.assertEqual(usage['events']['meal_repair_reason_timing'],1)
+        self.assertNotIn('meal_repair_reason_hours',usage['events'])
 
     async def test_zero_travel_lower_bound_can_skip_impossible_lunch_search(self):
         plan,checker=await self.late_lunch_fixture(duration=300)
@@ -125,7 +130,7 @@ class MealWindowTests(unittest.IsolatedAsyncioTestCase):
     async def test_final_pass_resolves_missing_hotel_link_by_searching_near_endpoint(self):
         plan = await self.routing_fixture(); before = plan.model_dump()
         self.assertEqual(plan.days[0].schedule.status, 'unverified')
-        with patch('app.services.meal_windows.search_nearby_restaurants', new=AsyncMock(return_value=[self.candidate()])) as query:
+        with patch('app.services.meal_windows.search_nearby_restaurants', new=AsyncMock(return_value=[self.candidate()])) as query, usage_scope() as usage:
             unchanged, _ = await repair_meal_windows(plan, REQUEST, self.validate)
             query.assert_not_awaited()
             result, _ = await repair_meal_windows(plan, REQUEST, self.validate, include_missing_routes=True, repair_limit=2)
@@ -134,6 +139,16 @@ class MealWindowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(query.await_args.args[0], plan.days[0].hotel.location.longitude)
         self.assertEqual(result.days[0].hotel, plan.days[0].hotel)
         self.assertEqual(plan.model_dump(), before)
+        self.assertEqual(usage['events']['meal_repair_reason_missing_route'],1)
+
+    async def test_skipped_duplicate_context_does_not_count_another_search(self):
+        plan=await self.fixture()
+        with patch('app.services.meal_windows.search_nearby_restaurants',new=AsyncMock(return_value=[])) as query, usage_scope() as usage:
+            _,attempted=await repair_meal_windows(plan,REQUEST,self.validate)
+            _,_=await repair_meal_windows(plan,REQUEST,self.validate,attempted)
+        self.assertEqual(query.await_count,1)
+        self.assertEqual(usage['events']['meal_repair_search_contexts'],1)
+        self.assertNotIn('meal_repair_accepted',usage['events'])
 
     async def test_missing_incoming_time_is_recomputed_before_accepting_new_meal(self):
         plan = await self.routing_fixture(incoming=True)
