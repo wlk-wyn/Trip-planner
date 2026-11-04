@@ -3,6 +3,7 @@ import { amapNavigationUrl, distanceText, legText, routeTitle, modeLabel } from 
 import { waitingBefore } from './scheduleWait.ts'
 import { applicableHotelQuote } from './hotelQuote.ts'
 import { navigationTarget, visitGateLabel, routeGateLabel } from './routingPoints.ts'
+import { validTripDate } from './tripDates.ts'
 
 type Day = TripPlan['days'][number]
 type Place = { name: string; poi_id?: string; address?: string | null; location?: { longitude: number; latitude: number } | null; restaurant?: string | null; open_hours?: string | null }
@@ -67,7 +68,9 @@ footer{margin-top:32px;color:var(--muted);font-size:12px}@media print{a.nav{disp
 <footer>时间为建议排程，交通来自已有查询记录，不预测当天路况与班次；开放时间、预约与票价请以官方为准。“导航”链接会打开高德地图。</footer></main></body></html>`
 }
 
-const icsText = (value: string) => value.replace(/\\/g, '\\\\').replace(/[,;]/g, m => `\\${m}`).replace(/\r?\n/g, '\\n')
+const icsText = (value: string) => value.replace(/\\/g, '\\\\').replace(/[,;]/g, m => `\\${m}`).replace(/\r\n|\r|\n/g, '\\n')
+const calendarMinute = (value: string | null | undefined) =>
+  typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? Number(value.slice(0, 2)) * 60 + Number(value.slice(3)) : null
 
 /** Fold content lines at 75 octets as RFC 5545 requires (CJK characters are 3 bytes). */
 function fold(line: string) {
@@ -83,22 +86,33 @@ function fold(line: string) {
 }
 
 /** One event per timed stop, in Asia/Shanghai local time. */
-export function buildIcs(plan: TripPlan): { ics: string; events: number } {
+export function buildIcs(plan: TripPlan): { ics: string; events: number; skipped: number } {
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Trip Planner//CN', 'CALSCALE:GREGORIAN',
     'BEGIN:VTIMEZONE', 'TZID:Asia/Shanghai', 'BEGIN:STANDARD', 'DTSTART:19700101T000000', 'TZOFFSETFROM:+0800', 'TZOFFSETTO:+0800', 'TZNAME:CST', 'END:STANDARD', 'END:VTIMEZONE']
   let events = 0
+  let skipped = 0
+  const exported = new Set<string>()
   for (const day of plan.days) {
     const date = day.date.replace(/-/g, '')
     for (const { item, place } of stopsOf(day)) {
-      if (!item.start_time || !item.end_time || item.duration_minutes <= 0) continue
+      if (item.duration_minutes === 0) continue // Hotel departure/return anchors are not activities.
+      const start = calendarMinute(item.start_time), end = calendarMinute(item.end_time)
+      if (!validTripDate(day.date) || !item.id || !place || !item.start_time || !item.end_time || start == null || end == null || end <= start
+        || !Number.isFinite(item.duration_minutes) || item.duration_minutes <= 0 || end - start !== item.duration_minutes) { skipped++; continue }
+      const uid = `${encodeURIComponent(item.id)}-${date}@trip-planner`
+      if (exported.has(uid)) { skipped++; continue }
+      exported.add(uid)
       const name = place?.restaurant || place?.name || item.name
       const target = navigationTarget(day, item.id, place ? { ...place, name } : undefined)
       const gates = visitGateLabel(day, item.id)
-      const description = [`${kindLabel[item.kind] || ''} · 第 ${day.day_index + 1} 天`, place?.open_hours ? `开放时间：${place.open_hours}` : '',
+      const description = [`${kindLabel[item.kind] || ''} · 第 ${day.day_index + 1} 天`, '旅行建议日程；请核对开放、交通及预约情况，导入日历不代表预约成功。',
+        ...(day.schedule?.conflicts || []).map(conflict => `时间冲突：${conflict}`),
+        day.schedule?.status === 'unverified' ? '部分交通时间尚未核实，请重新校验后确认安排。' : '',
+        place?.open_hours ? `开放时间参考：${place.open_hours}` : '',
         gates ? `${gates} · 门址参考，临时开放请查官方公告` : '',
         target ? `${target.gate ? '导航到入口' : '定位点导航'}：${amapNavigationUrl(target.longitude, target.latitude, target.name, day.transportation === '步行' ? 'walking' : day.transportation === '自驾' ? 'driving' : 'transit')}` : place?.poi_id === 'B000A8UIN8' ? '入口交通尚未确认，请重新校验后再导航。' : ''].filter(Boolean).join('\n')
-      lines.push('BEGIN:VEVENT', `UID:${item.id}-${date}@trip-planner`, `DTSTAMP:${stamp}`,
+      lines.push('BEGIN:VEVENT', fold(`UID:${uid}`), `DTSTAMP:${stamp}`, 'STATUS:TENTATIVE',
         `DTSTART;TZID=Asia/Shanghai:${date}T${item.start_time.replace(':', '')}00`, `DTEND;TZID=Asia/Shanghai:${date}T${item.end_time.replace(':', '')}00`,
         fold(`SUMMARY:${icsText(name)}`), ...(place?.address ? [fold(`LOCATION:${icsText(place.address)}`)] : []),
         // Provider coordinates are GCJ-02. Keep the provider-specific navigation URL;
@@ -108,7 +122,7 @@ export function buildIcs(plan: TripPlan): { ics: string; events: number } {
     }
   }
   lines.push('END:VCALENDAR')
-  return { ics: lines.join('\r\n') + '\r\n', events }
+  return { ics: lines.join('\r\n') + '\r\n', events, skipped }
 }
 
 export function downloadFile(name: string, content: string, type: string) {

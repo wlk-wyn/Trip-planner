@@ -1,6 +1,50 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildHandbookHtml } from '../src/utils/handbook.ts'
+import { buildHandbookHtml, buildIcs } from '../src/utils/handbook.ts'
+
+test('calendar retains Shanghai timezone and marks suggested visits tentative with conflicts',()=>{
+  const plan=fixture();plan.days[0].schedule.status='conflict';plan.days[0].schedule.conflicts=['需调整，最晚入场已过']
+  const before=JSON.stringify(plan),result=buildIcs(plan),text=result.ics.replace(/\r\n /g,'')
+  assert.equal(result.events,2);assert.equal(result.skipped,0)
+  assert.ok(text.includes('DTSTART;TZID=Asia/Shanghai:20261020T090000'))
+  assert.equal((text.match(/STATUS:TENTATIVE/g)||[]).length,2)
+  assert.ok(text.includes('时间冲突：需调整\\，')||text.includes('时间冲突：需调整，'))
+  assert.ok(text.includes('导入日历不代表预约成功'))
+  assert.equal(JSON.stringify(plan),before)
+})
+
+test('calendar skips malformed, overflow, reversed and inconsistent times without guessing dates',()=>{
+  for(const updates of [{start_time:'25:00'},{end_time:'08:59'},{end_time:'09:00'},{start_time:null},
+    {duration_minutes:NaN},{duration_minutes:-1},{duration_minutes:30},{end_time:'10:00\rSTATUS:CONFIRMED'}]){
+    const plan=fixture();Object.assign(plan.days[0].schedule.items[0],updates)
+    const result=buildIcs(plan)
+    assert.equal(result.events,1,JSON.stringify(updates));assert.equal(result.skipped,1)
+    assert.ok(!result.ics.includes('STATUS:CONFIRMED'))
+  }
+  const plan=fixture();plan.days[0].date='2026-02-30'
+  assert.equal(buildIcs(plan).events,0)
+})
+
+test('calendar handles text line endings, opaque IDs and byte folding without duplicate events',()=>{
+  const plan=fixture(),item=plan.days[0].schedule.items[0]
+  item.id='id\r\nSTATUS:CONFIRMED';item.name='中文;逗号,换行\r下一行😀'.repeat(12)
+  Object.assign(plan.days[0].attractions[0],{item_id:item.id,name:item.name})
+  plan.days[0].schedule.items.push({...item})
+  const result=buildIcs(plan),text=result.ics.replace(/\r\n /g,'')
+  assert.equal(result.events,2);assert.equal(result.skipped,1)
+  assert.ok(!text.includes('\r\nSTATUS:CONFIRMED'))
+  assert.ok(text.includes('UID:id%0D%0ASTATUS%3ACONFIRMED-'))
+  assert.ok(text.includes('换行\\n下一行😀'))
+  for(const line of result.ics.split('\r\n')) assert.ok(Buffer.byteLength(line,'utf8')<=75,line)
+})
+
+test('calendar excludes orphaned timeline items and retains uncertainty for valid timed stops',()=>{
+  const plan=fixture();plan.days[0].attractions.shift();plan.days[0].schedule.status='unverified'
+  const result=buildIcs(plan),text=result.ics.replace(/\r\n /g,'')
+  assert.equal(result.events,1);assert.equal(result.skipped,1)
+  assert.ok(!text.includes('SUMMARY:展馆'))
+  assert.ok(text.includes('部分交通时间尚未核实'))
+})
 
 const fixture = () => ({ city: '测试城市', start_date: '2026-10-20', end_date: '2026-10-20', days: [{
   day_index: 0, date: '2026-10-20', transportation: '步行', buffer_minutes: 15, meals: [],

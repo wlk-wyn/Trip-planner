@@ -651,10 +651,10 @@ function exportHandbook() {
 }
 function exportCalendar() {
   if (!tripPlan.value) return
-  const { ics, events } = buildIcs(tripPlan.value)
+  const { ics, events, skipped } = buildIcs(tripPlan.value)
   if (!events) { message.warning('还没有校验过的时间表，请先“重新校验时间”'); return }
   downloadFile(`${exportName()}.ics`, ics, 'text/calendar;charset=utf-8')
-  message.success(`已导出 ${events} 个日程，可导入手机或电脑日历`)
+  message.success(`已导出 ${events} 个暂定日程${skipped ? `，跳过 ${skipped} 项时间无效、地点已变化或重复的安排` : ''}；请核对后确认安排`)
 }
 
 const recommendHandler = (dayIdx: number) => ({ key }: { key: string | number }) => openDayRecommendations(key as PlaceKind, dayIdx)
