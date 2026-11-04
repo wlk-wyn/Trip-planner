@@ -9,6 +9,7 @@ import json
 import asyncio
 import re
 import time
+from copy import deepcopy
 from datetime import date, timedelta
 from typing import Annotated, Optional, TypedDict
 
@@ -98,6 +99,36 @@ def model_visible_messages(messages):
         record_event('model_tool_input_characters', input_chars)
         record_event('model_poi_references', references)
     return visible
+
+
+def candidate_scope_context(messages, advice):
+    """Keep the latest application hint in history instead of rebuilding it.
+
+    This preserves previous model-input prefixes without pruning evidence.
+    A changed or withdrawn hint is explicit; an identical hint is not repeated.
+    """
+    previous = next((message for message in reversed(messages)
+                     if isinstance(message, HumanMessage)
+                     and message.additional_kwargs.get('application_context') == 'candidate_scope_v1'), None)
+    if advice is None and previous is None:
+        return None
+    old = previous.additional_kwargs.get('scope_snapshot') if previous is not None else None
+    if previous is not None and old == advice:
+        return None
+    if advice is None:
+        content = '候选范围提示更新：当前没有有效的父子范围提示，不沿用以前的提示；按最新查询资料核实。'
+    elif old is None:
+        content = '初稿前的已查询候选范围提示：' + json.dumps(advice, ensure_ascii=False, sort_keys=True)
+    else:
+        key = lambda pair: (pair['poi_id'], pair['parent_poi_id'])
+        before = {key(pair): pair for pair in old['observed_parent_pairs']}
+        after = {key(pair): pair for pair in advice['observed_parent_pairs']}
+        changes = {'added_or_updated_pairs': [pair for identity, pair in after.items() if before.get(identity) != pair],
+                   'removed_pairs': [{'poi_id': identity[0], 'parent_poi_id': identity[1]} for identity in before if identity not in after]}
+        if old['guidance'] != advice['guidance']:
+            changes['guidance'] = advice['guidance']
+        content = '候选范围提示增量更新：删除removed_pairs中的旧关系，应用added_or_updated_pairs中的新关系；其余沿用。' + json.dumps(changes, ensure_ascii=False, sort_keys=True)
+    return HumanMessage(content=content, additional_kwargs={'application_context': 'candidate_scope_v1', 'scope_snapshot': deepcopy(advice)})
 
 AGENT_SYSTEM = """你是一个可自主使用工具的旅行规划智能体。根据用户目标决定搜索什么，观察工具结果，不足时改换关键词补查。
 
@@ -559,16 +590,19 @@ reorder 用 order=[该类全部 item_id]；update_day 可填 start_time/end_time
             if progress:
                 await progress("根据校验结果修正行程" if repairing else "根据查询结果安排行程" if state.get("tool_rounds") else "理解需求并选择下一步")
             messages = [SystemMessage(content=AGENT_SYSTEM + revision_system), *model_visible_messages(state["messages"])]
+            context_updates = []
             if not is_revision:
                 advice = candidate_scope_advice(_evidence(state['messages'], None).get('by_id', {}).get('attractions', {}).values(), request)
+                hint = candidate_scope_context(state['messages'], advice)
+                if hint is not None:
+                    messages.append(hint)
+                    context_updates.append(hint)
                 if advice:
-                    # Keep the full tool history and its cacheable prefix; add only a compact planning hint.
-                    messages.append(HumanMessage(content='初稿前的已查询候选范围提示：' + json.dumps(advice, ensure_ascii=False)))
                     from ..services.observability import record_event
                     record_event('candidate_scope_pairs_shown', len(advice['observed_parent_pairs']))
             # Day-by-day progress only makes sense while a full new itinerary is being written.
             response = await call_model(model, messages, None if is_revision or repairing else progress)
-            return {"messages": [response]}
+            return {"messages": [*context_updates, response]}
 
         async def tools_node(state: AgentState) -> dict:
             from ..services.observability import record_event
