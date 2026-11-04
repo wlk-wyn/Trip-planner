@@ -1,0 +1,103 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-11-04T04:17:37.991029+00:00",
+  "scope": "public demo observations; not a production benchmark",
+  "public_case_file_sha256": "b67ab4cb5b03c5ae079818ac964dfd47c447eb213abf0a0d67ecd4701dea20f2",
+  "limitations": [
+    "Different generated plans and remote caches prevent causal speedup claims.",
+    "Reported tokens cover instrumented background calls, not browser work, SDK retries or a provider bill.",
+    "Missing historical context remains null; current model or revision is never backfilled.",
+    "Source digests support local verification; raw plans, prompts, endpoints, credentials and custom model names are excluded.",
+    "Reference checks do not verify official opening, ticket availability or bookings."
+  ],
+  "sources": [
+    {
+      "source_label": "load-20261104-121614.json",
+      "source_sha256_raw_bytes": "45f490189cfb06309c6362a3c12dbdd84b6920a0de7d4b7ad9b52061c610d48b",
+      "observations": [
+        {
+          "case_id": "latency-hz-main-stops-1d",
+          "status": "completed",
+          "cache_policy": "isolated_cache_initial_wave",
+          "measurements": {
+            "seconds": 12.59,
+            "first_progress_seconds": 0.77,
+            "model_calls": 2,
+            "prompt_tokens": 6438,
+            "completion_tokens": 792,
+            "model_seconds": 6.03,
+            "rule_errors": 0,
+            "rule_warnings": 0,
+            "nested_attraction_groups": 0
+          },
+          "checks": {
+            "schedule_passed": true,
+            "reference_checks_passed": true,
+            "official_hours_verified": false,
+            "booking_availability_verified": false
+          },
+          "routes": {
+            "verified": 4,
+            "total": 4
+          },
+          "phases": {
+            "planning": 12.5,
+            "pricing": 0.015,
+            "saving": 0.0
+          },
+          "provider_events": {
+            "amap_poi_permit_wait_seconds": 1.25,
+            "amap_poi_http_attempts": 6,
+            "amap_poi_http_seconds": 0.985,
+            "amap_route_permit_wait_seconds": 6.797,
+            "amap_route_http_attempts": 5,
+            "amap_route_http_seconds": 0.422,
+            "route_memory_hits": 3
+          },
+          "planning_events": {
+            "agent_tool_rounds": 1
+          },
+          "usage_coverage": "instrumented_background_calls_only",
+          "context": {
+            "git_revision": "70f1234bb3dacb70e9f8c618c064d406d19f9b7f",
+            "source_dirty": false,
+            "backend_source_sha256": "c857f13d332e021d6af2c1ff8ce1cac714fc6df8b41107970be42b5045689a1b",
+            "backend_source_algorithm": "sha256-path-lf-v1",
+            "source_matches_at_finish": true,
+            "case_file_sha256": "b67ab4cb5b03c5ae079818ac964dfd47c447eb213abf0a0d67ecd4701dea20f2",
+            "started_at": "2026-11-04T04:16:14.844448+00:00",
+            "finished_at": "2026-11-04T04:16:27.629763+00:00",
+            "engine": "agent",
+            "python": "3.12.3",
+            "system": "Windows",
+            "dependencies": {
+              "openai": "2.38.0",
+              "langgraph": "1.2.2",
+              "langchain-core": "1.4.0",
+              "langchain-openai": "1.2.2",
+              "langchain-mcp-adapters": "0.2.2",
+              "fastapi": "0.136.3",
+              "uvicorn": "0.48.0",
+              "pydantic": "2.13.4",
+              "pydantic-settings": "2.14.1",
+              "httpx": "0.28.1",
+              "aiohttp": "3.13.5",
+              "python-dotenv": "1.2.2",
+              "fastmcp": "2.14.7",
+              "uv": "0.11.16",
+              "ortools": "9.15.6755",
+              "langgraph-checkpoint-sqlite": "3.1.1"
+            },
+            "model_identity_included": false
+          }
+        }
+      ],
+      "configured_limits": {
+        "route_qps": 1.0,
+        "poi_qps": 3.0,
+        "metadata_qps": 1.0,
+        "planning_max_running": 2
+      }
+    }
+  ]
+}
