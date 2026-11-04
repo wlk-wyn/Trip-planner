@@ -11,6 +11,39 @@ from app.models.schemas import Location
 POIS = [{"poi_id": "map-1", "name": "测试博物馆", "address": "测试路1号", "coordinates": [116.4,39.9], "category": "博物馆"}, {"poi_id": "map-2", "name": "已安排地点", "address": "测试路2号", "coordinates": [116.41,39.9], "category": "博物馆"}]
 
 class PlaceRecommendationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_generated_reason_cannot_promote_prices_hours_or_reservations_to_facts(self):
+        from app.services.observability import usage_scope
+        row={**POIS[0],'open_hours':'09:00-17:00','avg_cost':60}
+        before=copy.deepcopy(row)
+        model=SimpleNamespace(ainvoke=AsyncMock(return_value=AIMessage(content=json.dumps({'recommendations':[{'poi_id':'map-1','reason':'9:00开放，免费，无需预约；建议看展。'}]},ensure_ascii=False))))
+        with patch('app.services.place_recommendations.search_pois',new=AsyncMock(return_value=[row])),usage_scope() as usage:
+            result=await recommend_places('北京','attraction','想找免费场馆','第一天',None,[],model)
+        reason=result[0]['reason']
+        self.assertIn('建议看展',reason);self.assertIn('推断',reason)
+        for claim in ['9:00','免费','无需预约']:self.assertNotIn(claim,reason)
+        self.assertEqual(result[0]['open_hours'],'09:00-17:00')
+        self.assertEqual(result[0]['estimated_cost'],60)
+        self.assertEqual(row,before)
+        self.assertIn('想找免费场馆',model.ainvoke.call_args.args[0][1].content)
+        self.assertEqual(model.ainvoke.await_count,1)
+        self.assertEqual(usage['events']['recommendation_reason_fields_rewritten'],1)
+
+    async def test_pure_claims_get_neutral_candidate_guidance_without_an_extra_model_call(self):
+        for reason in ['Free tickets, no reservations needed; open 24 hours.','票价¥60，已经预约成功','']:
+            with self.subTest(reason=reason):
+                model=SimpleNamespace(ainvoke=AsyncMock(return_value=AIMessage(content=json.dumps({'recommendations':[{'poi_id':'map-1','reason':reason}]}))))
+                with patch('app.services.place_recommendations.search_pois',new=AsyncMock(return_value=POIS)):
+                    result=await recommend_places('北京','attraction','博物馆','',None,[],model)
+                self.assertIn('请另行核实',result[0]['reason'])
+                self.assertNotIn('时间线',result[0]['reason'])
+                self.assertEqual(model.ainvoke.await_count,1)
+
+    async def test_ordinary_interest_reason_is_preserved(self):
+        model=SimpleNamespace(ainvoke=AsyncMock(return_value=AIMessage(content='{"recommendations":[{"poi_id":"map-1","reason":"按博物馆类别推断，适合人文主题备选。"}]}')))
+        with patch('app.services.place_recommendations.search_pois',new=AsyncMock(return_value=POIS)):
+            result=await recommend_places('北京','attraction','博物馆','',None,[],model)
+        self.assertTrue(result[0]['reason'].endswith('按博物馆类别推断，适合人文主题备选。'))
+
     async def test_ranking_omits_images_without_losing_candidate_facts_or_mutating_sources(self):
         row={**POIS[0],'photos':['https://example.com/'+'x'*1000],'image_url':'https://example.com/large.jpg','avg_cost':0,'open_hours':'09:00-17:00','observed_at':'2026-11-04T00:00:00Z'}
         before=copy.deepcopy(row)

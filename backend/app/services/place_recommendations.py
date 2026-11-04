@@ -6,6 +6,7 @@ from langchain_core.messages import SystemMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 from .amap_rest import search_pois, search_nearby_restaurants, hotel_candidates
 from .attraction_candidates import select_candidates
+from .visit_advice import clean_generated_advice, FALLBACK
 from ..agents.langgraph_planner import _poi_as_alternative
 
 
@@ -105,7 +106,15 @@ async def recommend_places(city, kind, preference, context, anchor, excluded, ll
         seen.add(identity)
         item = _poi_as_alternative(candidates[identity], anchor)
         item["poi_id"] = identity
-        item["reason"] = "助手建议：" + str(row.get("reason") or "可作为备选，详情请进一步核实")[:240]
+        reason = str(row.get('reason') or '')[:2000]
+        cleaned, removed = clean_generated_advice(reason)
+        if not cleaned.strip() or cleaned == FALLBACK:
+            cleaned = '可作为备选；开放、价格及预约情况请另行核实。'
+        if cleaned != reason:
+            from .observability import record_event
+            record_event('recommendation_reason_fields_rewritten')
+            record_event('recommendation_reason_claim_clauses_removed', removed)
+        item["reason"] = "助手建议（推断）：" + cleaned[:240]
         result.append(item)
         if len(result) == 5:
             break
