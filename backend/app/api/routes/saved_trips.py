@@ -367,6 +367,7 @@ async def read_admission_guide(trip_id: str, version: int = Query(ge=1),
                                item_id: str = Query(min_length=1, max_length=200),
                                owner=Depends(owner_token), repo=Depends(repository)):
     from ...services.admission_guides import admission_guide
+    from ...services.admission_status import admission_status
     current = await run_in_threadpool(invoke, lambda: repo.read(owner, trip_id))
     if current['version'] != version:
         raise HTTPException(409, '行程已更新，请重新打开景点后查看须知')
@@ -376,7 +377,8 @@ async def read_admission_guide(trip_id: str, version: int = Query(ge=1),
     if not place:
         raise HTTPException(404, '该景点已不在当前行程中，请重新打开后查看')
     return {'version': version, 'item_id': item_id, 'visit_date': visit_date.isoformat(),
-            'guide': admission_guide(plan.city, place, visit_date)}
+            'guide': admission_guide(plan.city, place, visit_date),
+            'admission': admission_status(plan.city, place, visit_date)}
 
 
 @router.post("/{trip_id}/versions")
@@ -496,6 +498,7 @@ async def plan_checks(trip_id: str, owner=Depends(owner_token), repo=Depends(rep
     from ...services.cost_breakdown import build_cost_report
     from ...services.fact_evidence import fact_report
     from ...services.schedule_diagnostics import diagnose_day
+    from ...services.admission_status import trip_admissions
     from ...services.visitor_access import visit_reminders
     current = await run_in_threadpool(invoke, lambda: repo.read(owner, trip_id))
     plan, request = TripPlan(**current["plan"]), TripRequest(**current["request"])
@@ -503,6 +506,7 @@ async def plan_checks(trip_id: str, owner=Depends(owner_token), repo=Depends(rep
             "cost_report": build_cost_report(plan, request),
             "fact_report": fact_report(plan),
             "visit_reminders": visit_reminders(plan),
+            "admission_statuses": trip_admissions(plan),
             "days": [diagnose_day(day, request) for day in plan.days]}
 
 

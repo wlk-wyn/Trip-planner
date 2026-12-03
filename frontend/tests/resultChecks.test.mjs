@@ -16,14 +16,14 @@ function harness() {
   const pending = []
   const state = { savedId: ref('trip-a'), savedVersion: ref(1), checksState: ref('idle'), checksGeneration: 0,
     costGeneration: 0, factsReport: ref(null), costReport: ref(null), dayReports: ref({}),
-    visitReminders: ref([]), ruleIssues: ref([]),
+    visitReminders: ref([]), ruleIssues: ref([]), admissionStatuses: ref({}),
     planChecks: () => new Promise((resolve, reject) => pending.push({ resolve, reject })) }
   vm.createContext(state)
   vm.runInContext(code, state)
   return { state, pending, load: () => state.loadChecks() }
 }
 const result = (version, marker) => ({ version, issues: [marker], fact_report: marker, cost_report: marker,
-  visit_reminders: [marker], days: [{ date: '2026-10-20', marker }] })
+  visit_reminders: [marker], admission_statuses: { marker }, days: [{ date: '2026-10-20', marker }] })
 
 test('failed checks remove previous findings and permit a successful retry', async () => {
   const h = harness()
@@ -49,6 +49,7 @@ test('older responses cannot overwrite newer checks even for the same version', 
   h.pending[0].resolve(result(1, 'old'))
   await first
   assert.equal(h.state.factsReport.value, 'new')
+  assert.equal(h.state.admissionStatuses.value.marker, 'new')
   assert.equal(h.state.checksState.value, 'ready')
 })
 
