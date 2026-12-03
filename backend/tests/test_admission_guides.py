@@ -89,6 +89,8 @@ class GuideApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code,200)
         self.assertEqual(response.json()['visit_date'],'2026-10-28')
         self.assertEqual(response.json()['guide']['booking_status'],'unverified')
+        self.assertEqual(response.json()['admission']['visit_date'],'2026-10-28')
+        self.assertEqual(response.json()['admission']['reservation'],'unverified')
         self.assertEqual(self.original,self.repo.read(self.owner,self.trip['id']))
 
     async def test_owner_version_missing_place_and_invalid_dates_are_rejected(self):

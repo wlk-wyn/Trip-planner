@@ -13,7 +13,10 @@
       <ol class="timeline"><li v-for="(item, i) in day.schedule.items" :key="item.id">
         <p v-if="(waitingBefore(day, i) ?? 0) >= 15" class="stop-wait">下一项安排前预留 {{ waitingBefore(day, i) }} 分钟</p>
         <div class="timeline-stop" :class="{ 'is-selected': selectedId === item.id }"><div class="stop-time" :class="{ 'time-unknown': !item.start_time }"><strong>{{ item.start_time || '时间待核实' }}</strong><span v-if="item.end_time && item.duration_minutes > 0">— {{ item.end_time }}</span></div><span class="stop-dot" :class="item.kind" aria-hidden="true"></span><div class="stop-content"><span class="stop-kind">{{ item.kind === 'hotel' && item.duration_minutes === 0 ? (i === 0 ? '从住宿出发' : '返回住宿') : kindLabel(item.kind) }}<span v-if="item.fixed"> · {{ entryLabel(item.id) }}</span></span><h4><button type="button" :aria-pressed="selectedId === item.id" :aria-label="`在地图查看${item.name}`" @click="emit('select', item.id)">{{ item.name }}<span aria-hidden="true"> ↗</span></button></h4><span v-if="item.duration_minutes > 0" class="stop-duration">建议{{ item.kind === 'meal' ? '用餐' : '停留' }} {{ item.duration_minutes }} 分钟</span><p v-if="visitGateLabel(day, item.id)" class="gate-reference">{{ visitGateLabel(day, item.id) }} · 门址参考</p></div></div>
-        <div v-if="ticketEnabled && !editing && item.kind === 'attraction'" class="ticket-entry"><button type="button" @click="emit('tickets', item.id)">查门票与预约 ↗</button></div>
+        <div v-if="ticketEnabled && !editing && item.kind === 'attraction'" class="ticket-entry">
+          <span>门票：{{ labels(item.id).ticket }}</span><span>预约：{{ labels(item.id).reservation }}</span>
+          <button type="button" @click="emit('tickets', item.id)">查看入园信息 ↗</button>
+        </div>
         <div v-if="day.schedule.segments[i]" class="transfer">
           <div class="transfer-line">
             <span class="transfer-title">{{ modeLabel(day.schedule.segments[i].mode) }}</span>
@@ -39,10 +42,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { DayPlan } from '@/types'
+import type { AdmissionStatus } from '@/types/admission'
+import { admissionLabels } from '@/utils/admissionStatus'
 import { distanceText, hasRide, legText, routeTitle, modeLabel } from '@/utils/route'
 import { waitingBefore } from '@/utils/scheduleWait'
 import { visitGateLabel, routeGateLabel, officialGateUrl } from '@/utils/routingPoints'
-const props = defineProps<{ day: DayPlan; editing: boolean; selectedId?: string; availabilityIssue?: string; ticketEnabled?: boolean }>()
+const props = defineProps<{ day: DayPlan; editing: boolean; selectedId?: string; availabilityIssue?: string; ticketEnabled?: boolean; admissions?: Record<string, AdmissionStatus> }>()
+const labels = (id: string) => admissionLabels(props.admissions?.[id], props.day.date)
 const emit = defineEmits<{ select: [id: string]; tickets: [id: string] }>()
 const missingSegments = computed(() => props.day.schedule?.segments.filter(segment => segment.status !== 'verified') || [])
 const statusLabel = computed(() => props.availabilityIssue ? '开放时间待调整' : props.day.schedule ? { feasible: '时间可安排', conflict: '存在时间冲突', unverified: '交通耗时缺失' }[props.day.schedule.status] : '时间待校验')
@@ -53,7 +59,7 @@ const entryLabel = (id: string) => {
 }
 </script>
 <style scoped>
-.ticket-entry { margin: 8px 0 14px 136px; }
+.ticket-entry { margin: 8px 0 14px 136px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; color: var(--color-muted); font-size: 12px; }
 .ticket-entry button { border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-surface); color: var(--travel-accent, #0071e3); padding: 5px 11px; font-size: 12px; cursor: pointer; }
 @media(max-width:640px) { .ticket-entry { margin-left: 102px; } .ticket-entry button { min-height: 44px; } .transfer-detail summary,.schedule-basis summary,.conflict-details>summary { min-height: 44px; display:flex; align-items:center; } }
 .gate-reference { margin: 5px 0 0; font-size: 11px; line-height: 1.6; color: var(--color-muted); }

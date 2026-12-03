@@ -35,7 +35,7 @@ export function officialVisitUrl(value: string | undefined): string | null {
   if (!value || /[\u0000-\u0020\u007f\\]/.test(value)) return null
   try {
     const url = new URL(value)
-    const hosts = ['www.dpm.org.cn', 'ticket.dpm.org.cn', 'm.chnmuseum.cn', 'pcticket.chnmuseum.cn', 'www.tiantanpark.cn', 'www.summerpalace.net.cn']
+    const hosts = ['www.dpm.org.cn', 'ticket.dpm.org.cn', 'm.chnmuseum.cn', 'pcticket.chnmuseum.cn', 'www.tiantanpark.cn', 'www.summerpalace.net.cn', 'www.ehangzhou.gov.cn']
     return url.protocol === 'https:' && !url.username && !url.password && !url.port && hosts.includes(url.hostname) ? url.href : null
   } catch { return null }
 }

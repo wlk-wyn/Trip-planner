@@ -105,7 +105,7 @@
                 <div><strong>参观前先确认</strong><span>{{ dayPreparation(day).map(item => item.name).join('、') }} · 预约与入内条件尚需确认</span></div>
                 <button type="button" :disabled="prepLoading" @click="openPrep">{{ prepLoading ? '读取中…' : '查看要求与清单 ↗' }}</button>
               </aside>
-              <DayTimeline :availability-issue="dayVenueIssue(day)" :day="day" :editing="editMode" :selected-id="selectedStop" :ticket-enabled="!!savedId && !busy && !diyMode" @select="focusStop" @tickets="id => openTickets(day, id)" />
+              <DayTimeline :availability-issue="dayVenueIssue(day)" :admissions="admissionStatuses[day.date]" :day="day" :editing="editMode" :selected-id="selectedStop" :ticket-enabled="!!savedId && !busy && !diyMode" @select="focusStop" @tickets="id => openTickets(day, id)" />
               <div v-if="!day.schedule" class="day-flow" aria-label="当天游览和用餐顺序">
                 <div v-for="(stop, stopIndex) in dayFlow(day)" :key="`${stopIndex}-${stop.label}`" class="day-flow-stop" :class="`day-flow-${stop.type}`" :title="stop.label">
                   <span class="day-flow-kicker">{{ stop.kicker }}</span>
@@ -453,6 +453,7 @@ import CostInput from '@/components/CostInput.vue'
 import TripCostPanel from '@/components/TripCostPanel.vue'
 import PlaceFactsPanel from '@/components/PlaceFactsPanel.vue'
 import type { CostReport, FactReport } from '@/types'
+import type { TripAdmissions } from '@/types/admission'
 import DayArrange, { VISIT_MIME } from '@/components/DayArrange.vue'
 import WeatherAdvicePanel from '@/components/WeatherAdvicePanel.vue'
 import TripPrepPanel from '@/components/TripPrepPanel.vue'
@@ -676,6 +677,7 @@ function applyCostPreview(report: CostReport | null) { costGeneration++; costRep
 async function hotelQuotesSaved(saved: SavedTrip) { applySaved(saved); await loadVersions(); message.success('入住日期报价已保存，可在修改记录中撤销。') }
 const dayReports = ref<Record<string, DayDiagnosis>>({})
 const visitReminders = ref<TripPrep['reminders']>([])
+const admissionStatuses = ref<TripAdmissions>({})
 function dayPreparation(day: TripPlan['days'][number]) { return visitReminders.value.filter(item => item.date === day.date) }
 const ruleHints = computed(() => ruleIssues.value.filter(issue => issue.severity === 'info').map(issue => issue.message))
 async function loadChecks() {
@@ -686,6 +688,7 @@ async function loadChecks() {
   costReport.value = null
   dayReports.value = {}
   visitReminders.value = []
+  admissionStatuses.value = {}
   ruleIssues.value = []
   if (!savedId.value) return
   const id = savedId.value, version = savedVersion.value
@@ -694,6 +697,7 @@ async function loadChecks() {
     if (checkGeneration !== checksGeneration || savedId.value !== id || savedVersion.value !== version) return
     if (result.version !== version) { checksState.value = 'error'; return }
     visitReminders.value = result.visit_reminders || []
+    admissionStatuses.value = result.admission_statuses || {}
     ruleIssues.value = result.issues
     factsReport.value = result.fact_report
     if (generation === costGeneration) costReport.value = result.cost_report
