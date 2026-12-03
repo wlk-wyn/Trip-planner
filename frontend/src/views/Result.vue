@@ -329,8 +329,12 @@
       </div>
       <aside class="result-aside" :class="{ 'assistant-open': agentOpen }" aria-label="地图与旅行助手">
         <section id="map" class="aside-map" :class="{ 'map-open': mobileMapOpen }" aria-label="行程地图">
-          <header class="map-heading"><div><small>当天路线<span v-if="mapLoading" role="status"> · 地图加载中…</span></small><strong>第 {{ (activeDays[0] || 0) + 1 }} 天 · {{ dayTheme(tripPlan.days[activeDays[0] || 0]) }}</strong></div><button type="button" class="map-overview" @click="selectedStop = ''; redrawDayMap()">全日路线</button><button class="map-close" type="button" aria-label="收起地图" @click="mobileMapOpen = false">×</button></header>
-          <div id="amap-container" v-show="!mapError" style="width: 100%; height: 100%"></div>
+          <header class="map-heading"><div><small>当天路线</small><strong>第 {{ (activeDays[0] || 0) + 1 }} 天 · {{ dayTheme(tripPlan.days[activeDays[0] || 0]) }}</strong></div><button type="button" class="map-overview" :disabled="mapPhase !== 'ready'" @click="selectedStop = ''; redrawDayMap()">全日路线</button><button class="map-close" type="button" aria-label="收起地图" @click="mobileMapOpen = false">×</button></header>
+          <div id="amap-container" v-show="!mapError" :data-map-phase="mapPhase" :aria-busy="mapPhase === 'loading'" style="width: 100%; height: 100%"></div>
+          <div v-if="!mapError && mapPhase !== 'ready'" class="map-tile-notice">
+            <span role="status">{{ mapPhase === 'slow' ? '底图加载较慢，路线仍可在左侧查看。' : '正在加载高德底图…' }}</span>
+            <button v-if="mapPhase === 'slow'" type="button" @click="retryMapTiles">重试底图</button>
+          </div>
           <div v-if="mapError" class="map-fallback"><p>{{ mapError }}</p><a-button @click="refreshMaps">重试地图</a-button></div>
           <footer class="map-caption">深色标记为景点 · 棕色为餐饮 · 灰色为住宿<br />实线为已查询轨迹，淡色直线仅表示顺序；入/出标记为门址参考，场内游览未绘制为交通。</footer>
         </section>
@@ -1087,7 +1091,20 @@ function redrawDayMap() {
   addAttractionMarkers(amapApi)
 }
 const mapError = ref('')
-const mapLoading = ref(false)
+const mapPhase = ref<'loading' | 'slow' | 'ready'>('loading')
+let mapTileTimer: ReturnType<typeof setTimeout> | undefined
+function waitForMapTiles() {
+  clearTimeout(mapTileTimer)
+  mapPhase.value = 'loading'
+  mapTileTimer = setTimeout(() => { if (!runDisposed && mapPhase.value === 'loading') mapPhase.value = 'slow' }, 15000)
+}
+function retryMapTiles() {
+  clearTimeout(mapTileTimer)
+  mapTileTimer = undefined
+  map?.destroy()
+  map = null
+  void refreshMaps()
+}
 
 onMounted(async () => {
   const requested = typeof route.query.trip === 'string' ? route.query.trip : ''
@@ -1125,6 +1142,7 @@ onUnmounted(() => {
   window.removeEventListener('keydown', onUndoKey)
   mapSizeObserver?.disconnect()
   mapResource.dispose()
+  clearTimeout(mapTileTimer)
   map?.destroy()
 })
 
@@ -1673,7 +1691,15 @@ const mapResource = visibleResource(mapVisible, async () => {
   amapApi = AMap
   if (map && !map.getContainer?.()?.isConnected) { map.destroy(); map = null }
   if (map) map.clearMap()
-  else map = new AMap.Map('amap-container', { zoom: 12, viewMode: '2D', keyboardEnable: false })
+  else {
+    const current = new AMap.Map('amap-container', { zoom: 12, viewMode: '2D', keyboardEnable: false })
+    map = current
+    current.on('complete', () => {
+      if (runDisposed || map !== current) return
+      clearTimeout(mapTileTimer)
+      mapPhase.value = 'ready'
+    })
+  }
   addAttractionMarkers(AMap)
 })
 const initMap = async () => {
@@ -1687,13 +1713,15 @@ const initMap = async () => {
   }
   try {
     if (map?.getContainer?.()?.isConnected) { map.resize?.(); redrawDayMap(); return }
-    mapLoading.value = true
+    if (mapPhase.value !== 'loading' || mapTileTimer === undefined) waitForMapTiles()
     await mapResource.request()
   } catch (error) {
     if (runDisposed) return
+    clearTimeout(mapTileTimer)
+    mapTileTimer = undefined
     console.error('地图加载失败:', error)
     mapError.value = '地图暂时无法加载，行程详情仍可正常查看。'
-  } finally { if (!runDisposed) mapLoading.value = false }
+  }
 }
 
 /**
@@ -2641,6 +2669,9 @@ const addAttractionMarkers = (AMap: any) => {
 .known-cost-note { margin: 2px 0 0; color: var(--color-muted); font-size: 11px; line-height: 1.55; }
 .map-card { min-height: 480px; height: 100%; }
 .map-card :deep(.ant-card-body) { height: calc(100% - 58px); padding: 0; background: var(--color-subtle); }
+.map-tile-notice { position:absolute; z-index:15; inset:76px 14px auto; display:flex; align-items:center; justify-content:space-between; gap:10px; border:1px solid var(--color-border); background:var(--color-surface); color:var(--color-text); padding:9px 11px; border-radius:8px; font-size:12px; line-height:1.5; }
+.map-tile-notice button { color:var(--color-text); border:1px solid var(--color-border); border-radius:6px; padding:5px 8px; background:var(--color-subtle); flex-shrink:0; cursor:pointer; }
+.aside-map:not(.map-open) { position:relative; }
 .map-fallback { display: grid; place-items: center; height: 100%; min-height: 260px; padding: 24px; color: var(--color-muted); text-align: center; line-height: 1.7; }
 .days-card { margin-top: 0; }
 .days-card :deep(.ant-card-body) { padding: 18px 20px; }

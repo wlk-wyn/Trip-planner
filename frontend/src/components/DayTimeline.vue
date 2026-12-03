@@ -10,11 +10,11 @@
     <template v-if="day.schedule">
       <details v-if="day.schedule.conflicts.length" class="conflict-details"><summary>{{ day.schedule.conflicts.length }} 项时间冲突 · 查看原因</summary><ul class="conflicts"><li v-for="text in day.schedule.conflicts" :key="text">{{ text }}</li></ul></details>
       <p v-if="missingSegments.length" class="time-explanation">{{ missingSegments.length }} 段交通耗时未获取，后续到达时间暂时无法计算。可点击页面上方“重新校验时间”重试。</p>
-      <ol class="timeline"><li v-for="(item, i) in day.schedule.items" :key="item.id">
+      <ol class="timeline"><li v-for="(item, i) in day.schedule.items" :key="item.id" :data-stop-kind="item.kind">
         <p v-if="(waitingBefore(day, i) ?? 0) >= 15" class="stop-wait">下一项安排前预留 {{ waitingBefore(day, i) }} 分钟</p>
         <div class="timeline-stop" :class="{ 'is-selected': selectedId === item.id }"><div class="stop-time" :class="{ 'time-unknown': !item.start_time }"><strong>{{ item.start_time || '时间待核实' }}</strong><span v-if="item.end_time && item.duration_minutes > 0">— {{ item.end_time }}</span></div><span class="stop-dot" :class="item.kind" aria-hidden="true"></span><div class="stop-content"><span class="stop-kind">{{ item.kind === 'hotel' && item.duration_minutes === 0 ? (i === 0 ? '从住宿出发' : '返回住宿') : kindLabel(item.kind) }}<span v-if="item.fixed"> · {{ entryLabel(item.id) }}</span></span><h4><button type="button" :aria-pressed="selectedId === item.id" :aria-label="`在地图查看${item.name}`" @click="emit('select', item.id)">{{ item.name }}<span aria-hidden="true"> ↗</span></button></h4><span v-if="item.duration_minutes > 0" class="stop-duration">建议{{ item.kind === 'meal' ? '用餐' : '停留' }} {{ item.duration_minutes }} 分钟</span><p v-if="visitGateLabel(day, item.id)" class="gate-reference">{{ visitGateLabel(day, item.id) }} · 门址参考</p></div></div>
         <div v-if="ticketEnabled && !editing && item.kind === 'attraction'" class="ticket-entry">
-          <span>门票：{{ labels(item.id).ticket }}</span><span>预约：{{ labels(item.id).reservation }}</span>
+          <span><strong>门票</strong> {{ labels(item.id).ticket }}</span><span><strong>预约</strong> {{ labels(item.id).reservation }}</span>
           <button type="button" @click="emit('tickets', item.id)">查看入园信息 ↗</button>
         </div>
         <div v-if="day.schedule.segments[i]" class="transfer">
@@ -72,4 +72,44 @@ const entryLabel = (id: string) => {
 <style scoped>
 .stop-wait{margin:0 0 14px 136px;padding:8px 10px;border-left:2px solid var(--color-border);color:var(--color-muted);font-size:11px;line-height:1.6;background:var(--color-subtle);border-radius:0 7px 7px 0}
 @media(max-width:640px){.stop-wait{margin-left:102px}}
+</style>
+
+<style scoped>
+/* Keep the visual grouping understandable without color: type label, card, then a dashed transfer. */
+.timeline > li {
+  --stop-tint: var(--color-subtle);
+  --stop-border: var(--color-border);
+  --stop-ink: var(--color-text);
+}
+.timeline > li[data-stop-kind="attraction"] { --stop-tint: #eaf3ff; --stop-border: #b9d4f5; --stop-ink: #174d83; }
+.timeline > li[data-stop-kind="meal"] { --stop-tint: #fff3e4; --stop-border: #efd1ab; --stop-ink: #75400d; }
+:global(html[data-theme="dark"] .timeline > li[data-stop-kind="attraction"]) { --stop-tint: #192b40; --stop-border: #34577d; --stop-ink: #add0fa; }
+:global(html[data-theme="dark"] .timeline > li[data-stop-kind="meal"]) { --stop-tint: #35291c; --stop-border: #624b32; --stop-ink: #f4c790; }
+.timeline-stop { padding-bottom: 6px; align-items: start; }
+.timeline-stop .stop-content {
+  margin: 0;
+  padding: 11px 13px 12px;
+  min-width: 0;
+  border: 1px solid var(--stop-border);
+  border-left: 3px solid var(--stop-ink);
+  border-radius: 11px;
+  background: var(--stop-tint);
+}
+.timeline-stop.is-selected .stop-content { background: var(--stop-tint); outline: 2px solid var(--stop-ink); outline-offset: 2px; }
+.stop-time { padding-top: 9px; }
+.stop-dot.attraction, .stop-dot.meal, .stop-dot.hotel { margin-top: 15px; background: var(--stop-ink); box-shadow: 0 0 0 1px var(--stop-border); }
+.stop-kind { color: var(--stop-ink); font-size: 12px; font-weight: 600; }
+.stop-duration { color: var(--color-text); font-size: 12px; }
+.stop-content h4 { font-weight: 600; }
+.ticket-entry { margin-top: 1px; margin-bottom: 8px; gap: 6px 8px; }
+.ticket-entry > span { padding: 4px 8px; border-radius: 5px; background: var(--color-subtle); border: 1px solid var(--color-border); color: var(--color-text); }
+.ticket-entry strong { margin-right: 4px; }
+.transfer { margin-top: 4px; margin-bottom: 10px; border-style: dashed; background: var(--color-subtle); }
+.transfer-line, .transfer-detail > summary { font-size: 12px; }
+@media (max-width:640px) {
+  .timeline-stop { grid-template-columns: 47px 10px minmax(0,1fr); gap: 8px; }
+  .timeline li:not(:last-child)::before { left: 60px; }
+  .transfer, .ticket-entry, .stop-wait { margin-left: 73px; }
+  .timeline-stop .stop-content { padding: 8px; }
+}
 </style>
