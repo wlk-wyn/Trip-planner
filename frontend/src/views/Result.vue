@@ -1,13 +1,32 @@
 <template>
-  <div class="result-container travel-redesign" :class="{ 'is-editing': editMode || diyMode }">
-    <header v-if="tripPlan" class="result-head">
+  <div class="result-container travel-redesign agent-workspace" :class="{ 'is-editing': editMode || diyMode }">
+    <div v-if="tripPlan" class="workspace-grid" :inert="saving && (editMode || diyMode)">
+      <aside class="assistant-dock" aria-label="旅行对话" @keydown.esc.stop="closeAgent">
+        <Transition :css="dayMotion" name="agent-pop">
+        <AgentPanel
+          v-show="agentOpen"
+          ref="agentPanel"
+          v-model="chatInput"
+          :messages="chatMessages"
+          :loading="chatLoading"
+          :disabled="busy || editMode || diyMode"
+          :prompts="agentPrompts"
+          :format-actions="formatAgentActions"
+          :open="agentOpen"
+          :day-number="(activeDays[0] ?? 0) + 1"
+          @send="sendAgentMessage"
+          @close="closeAgent"
+        />
+        </Transition>
+        <button ref="agentLauncher" type="button" class="assistant-launcher" :aria-label="agentOpen ? '收起旅行对话' : '打开旅行对话'" :aria-expanded="agentOpen" aria-controls="agent" @click="agentOpen ? closeAgent() : openAgent()">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M21 11.5a8 8 0 0 1-8 8H8l-4.5 2 1.4-4.5A8 8 0 1 1 21 11.5Z" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round"/><path d="M8 11.5h.01m4.5 0h.01m4.5 0h.01" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+        </button>
+      </aside>
+      <div class="workspace-plan">
+    <header class="result-head">
       <div class="result-title">
-        <button type="button" class="back-link" @click="goBack">← 返回规划</button>
-        <p class="result-eyebrow">为你安排的这一程</p>
-        <h1>{{ tripPlan.city }}<span>旅行计划</span></h1>
-        <p class="travel-dates">{{ formatDayDate(tripPlan.start_date) }} — {{ formatDayDate(tripPlan.end_date) }}</p>
-        <div class="trip-at-a-glance" aria-label="旅行概览"><span><strong>{{ tripPlan.days.length }}</strong> 天旅行</span><span><strong>{{ attractionCount }}</strong> 个景点</span><span><strong>{{ mealCount }}</strong> 餐安排</span></div>
-        <p class="travel-cost">{{ costSummary }}</p>
+        <h1>{{ tripPlan.city }} <span class="trip-duration">{{ tripPlan.days.length }} 日游</span></h1>
+        <p class="travel-dates">{{ formatDayDate(tripPlan.start_date) }} — {{ formatDayDate(tripPlan.end_date) }}<template v-if="savedRequest?.party_size"> · {{ savedRequest.party_size }} 人</template></p>
       </div>
       <div class="head-actions">
         <template v-if="editMode || diyMode">
@@ -19,7 +38,6 @@
         <template v-else>
           <a-button :disabled="busy" @click="toggleEditMode">编辑行程</a-button>
           <button type="button" class="mobile-map-toggle" @click="openMobileMap">当天地图 ↗</button>
-          <a-button type="primary" @click="openAgent">问助手</a-button>
           <a-dropdown :trigger="['click']">
             <template #overlay>
               <a-menu @click="onMoreAction">
@@ -30,6 +48,7 @@
                 <a-menu-divider />
                 <a-menu-item key="history">修改记录 · v{{ savedVersion }}</a-menu-item>
                 <a-menu-item key="undo" :disabled="busy || versions.length < 2">撤销上次修改</a-menu-item>
+                <a-menu-item v-if="activeRun?.metrics?.schema_version === 1" key="run-summary">查看处理记录</a-menu-item>
                 <a-menu-divider />
                 <a-menu-item key="handbook">导出出行手册（离线网页）</a-menu-item>
                 <a-menu-item key="calendar">导出到日历（.ics）</a-menu-item>
@@ -43,6 +62,13 @@
       </div>
     </header>
 
+    <nav class="workspace-nav" aria-label="行程栏目">
+      <button type="button" :aria-pressed="workspaceView === 'daily'" @click="workspaceView = 'daily'">每日行程</button>
+      <button type="button" :aria-pressed="workspaceView === 'budget'" :disabled="editMode || diyMode" @click="workspaceView = 'budget'">费用参考</button>
+      <button type="button" :aria-pressed="workspaceView === 'prep'" :disabled="editMode || diyMode" @click="openPrep">出行准备</button>
+      <button type="button" :aria-pressed="workspaceView === 'history'" :disabled="editMode || diyMode" @click="workspaceView = 'history'">版本记录</button>
+    </nav>
+
     <section v-if="activeRun && ['queued', 'running'].includes(activeRun.status)" class="planning-progress" role="status" aria-live="polite">
       <div><strong>{{ activeRun.status === 'queued' ? '任务正在排队' : activeRun.kind === 'optimize' ? '正在优化当天路线' : '旅行助手正在处理' }}</strong><p>{{ runConnectionIssue || activeRun.stage }} · <span aria-live="off">{{ runElapsed }} 秒</span><span v-if="activeRun.queries"> · 已检查 {{ activeRun.queries }} 条候选路段</span></p><small>{{ activeRun.status === 'queued' ? '等待时间已计入耗时；可以取消任务，或稍后回来查看。' : '可以切换日期或刷新页面，回来后继续查看进度。' }}</small></div>
       <a-button size="small" @click="cancelCurrentRun">取消任务</a-button>
@@ -52,29 +78,38 @@
       <p>{{ saving ? '修改正在保存，请等待结果。完成后再决定是否离开。' : '离开会放弃当前草稿，已保存的行程不会改变。可以继续编辑，或保存修改后再离开。' }}</p>
       <template #footer><a-button :disabled="saving" danger @click="draftGuard.leave">放弃并离开</a-button><a-button type="primary" autofocus @click="draftGuard.stay">继续编辑</a-button></template>
     </a-modal>
-    <RunSummary v-if="activeRun && !editMode && !diyMode" :run="activeRun" />
+    <a-modal v-if="activeRun && runSummaryOpen" v-model:open="runSummaryOpen" title="最近一次处理" :footer="null">
+      <RunSummary :run="activeRun" expanded />
+    </a-modal>
     <p v-if="loadError" role="alert" class="persistence-error">{{ loadError }}</p>
-    <div v-if="tripPlan && savedId && checksState !== 'ready'" class="checks-feedback" role="status" aria-live="polite">
-      <span>{{ checksState === 'error' ? '行程检查暂时不可用，费用与风险提示尚未更新。' : '正在检查当前行程的费用与出行安排…' }}</span>
-      <a-button v-if="checksState === 'error'" size="small" :disabled="busy" @click="loadChecks">重试检查</a-button>
+    <div v-if="savedId && checksState === 'error'" class="checks-feedback" role="status">
+      <span>行程检查暂时不可用，费用与风险提示尚未更新。</span>
+      <a-button size="small" :disabled="busy" @click="loadChecks">重试检查</a-button>
     </div>
-    <ResultStatus v-if="tripPlan" :items="statusItems" :hints="ruleHints" :summary="routeCoverage" :busy="busy" @goto="gotoDay" @fix="openFixes" @recheck="recheckSchedule" />
-    <ConflictFixPanel v-if="tripPlan && fixDay != null" :day-index="fixDay" :original="fixOriginal" :proposals="fixProposals" :loading="fixLoading" :stale="fixStale" :disabled="busy || fixLoading || editMode || diyMode" @apply="applyFix" @close="closeFixes" />
-    <section v-if="tripPlan && (historyOpen || lastSummary.length)" class="version-panel">
+    <ConflictFixPanel v-if="workspaceView === 'daily' && fixDay != null" :day-index="fixDay" :original="fixOriginal" :proposals="fixProposals" :loading="fixLoading" :stale="fixStale" :disabled="busy || fixLoading || editMode || diyMode" @apply="applyFix" @close="closeFixes" />
+    <section v-if="workspaceView === 'history' || (workspaceView === 'daily' && lastSummary.length)" id="trip-versions" class="version-panel">
       <div v-if="lastSummary.length" aria-live="polite" class="last-summary"><strong>本次修改</strong><p v-for="line in lastSummary" :key="line">{{ line }}</p>
         <div class="summary-actions"><button type="button" :disabled="busy || versions.length < 2" @click="undoLast">撤销这次修改</button><button type="button" @click="lastSummary = []">知道了</button></div></div>
-      <div v-if="historyOpen"><h2>修改记录 <button type="button" class="panel-close" aria-label="关闭修改记录" @click="historyOpen = false">×</button></h2><article v-for="item in versions" :key="item.version"><div><strong>版本 {{ item.version }} · {{ originLabel(item.origin) }}</strong><small>{{ new Date(item.created_at).toLocaleString() }}</small><p>{{ item.summary.join('；') }}</p></div><button type="button" :disabled="saving || chatLoading || editMode || diyMode || item.version === savedVersion" @click="restoreVersion(item.version)">{{ item.version === savedVersion ? '当前版本' : '恢复此版本' }}</button></article></div>
+      <div v-if="workspaceView === 'history'"><h2>修改记录 <button type="button" class="panel-close" aria-label="关闭修改记录" @click="workspaceView = 'daily'">×</button></h2><article v-for="item in versions" :key="item.version"><div><strong>版本 {{ item.version }} · {{ originLabel(item.origin) }}</strong><small>{{ new Date(item.created_at).toLocaleString() }}</small><p>{{ item.summary.join('；') }}</p></div><button type="button" :disabled="busy || item.version === savedVersion" @click="restoreVersion(item.version)">{{ item.version === savedVersion ? '当前版本' : '恢复此版本' }}</button></article></div>
     </section>
-    <TripPrepPanel v-if="tripPlan && prep" :prep="prep" :trip-id="savedId" @close="prep = null" />
+    <div v-show="workspaceView === 'prep'">
+      <TripPrepPanel v-if="prep" :prep="prep" :trip-id="savedId" @close="workspaceView = 'daily'" />
+      <p v-else-if="prepLoading" class="checks-feedback" role="status">正在读取出行准备清单…</p>
+      <div v-else-if="prepError" class="checks-feedback" role="status">
+        <span>{{ prepError }}</span>
+        <a-button size="small" @click="loadPrep">重试</a-button>
+      </div>
+    </div>
     <TicketQueryPanel v-if="ticketContext" :open="true" :trip-id="savedId" :version="savedVersion" :day-date="ticketContext.date" :item-id="ticketContext.id" :name="ticketContext.name" :place="ticketPlace" :fixed-time="ticketPlace?.fixed_start_time" :entry-window="ticketPlace?.entry_window" :bookings="ticketBookings" :disabled="busy || editMode || diyMode" @saved="entrySaved" @close="ticketContext = null" />
-    <WeatherAdvicePanel v-if="tripPlan && weatherAdvice" :advice="weatherAdvice" :disabled="saving || chatLoading || runBusy" @apply="applyWeatherCandidate" @close="weatherAdvice = null" />
-    <div v-if="tripPlan" class="result-layout" :inert="saving && (editMode || diyMode)">
-      <button v-if="!agentOpen" type="button" class="agent-fab" @click="openAgent">问助手</button>
+    <WeatherAdvicePanel v-if="workspaceView === 'daily' && weatherAdvice" :advice="weatherAdvice" :disabled="saving || chatLoading || runBusy" @apply="applyWeatherCandidate" @close="weatherAdvice = null" />
+    <div v-show="workspaceView === 'budget'" id="budget" class="extras-panel">
+      <TripCostPanel :trip-id="savedId" :version="savedVersion" :plan="tripPlan" :request="savedRequest" :report="costReport" :disabled="busy || editMode || diyMode" :enriching="enriching" @report="applyCostPreview" @enrich="enrichPrices" @saved="hotelQuotesSaved" />
+    </div>
+    <div v-show="workspaceView === 'daily'" class="result-layout">
       <div class="main-content">
         <section id="daily-itinerary" class="daily-itinerary" aria-label="每日行程">
-          <div class="itinerary-toolbar"><div><p>一天，一段新发现。</p><h2>逐日探索。</h2></div><button type="button" :aria-pressed="dayMotion" @click="toggleDayMotion">切换动效 · {{ dayMotion ? '开' : '关' }}</button></div>
           <div class="day-tabs" role="tablist" aria-label="选择旅行日期">
-            <button v-for="(day, index) in tripPlan.days" :key="index" :id="`day-tab-${index}`" type="button" role="tab" :aria-selected="activeDays[0] === index" :aria-controls="`day-${index}`" :tabindex="activeDays[0] === index ? 0 : -1" :class="{ selected: activeDays[0] === index, 'drop-target': dropDay === index }" @click="selectDay(index)" @keydown="handleDayTabKey($event, index)" @dragover="onTabDragOver($event, index)" @dragleave="dropDay === index && (dropDay = -1)" @drop="onTabDrop($event, index)"><span class="tab-date"><span class="day-tab-number" aria-hidden="true">{{ String(index + 1).padStart(2, '0') }}</span>第 {{ index + 1 }} 天 · {{ formatDayDate(day.date) }}</span><strong :title="dayTheme(day)">{{ dayTheme(day) }}</strong><small class="tab-state" :class="day.schedule?.status">{{ dayState(day) }}</small></button>
+            <button v-for="(day, index) in tripPlan.days" :key="index" :id="`day-tab-${index}`" type="button" role="tab" :aria-selected="activeDays[0] === index" :aria-controls="`day-${index}`" :tabindex="activeDays[0] === index ? 0 : -1" :class="{ selected: activeDays[0] === index, 'drop-target': dropDay === index }" @click="selectDay(index)" @keydown="handleDayTabKey($event, index)" @dragover="onTabDragOver($event, index)" @dragleave="dropDay === index && (dropDay = -1)" @drop="onTabDrop($event, index)"><span class="tab-date">第 {{ index + 1 }} 天 · {{ formatDayDate(day.date) }}</span></button>
           </div>
           <div ref="dayPanels" class="day-panels" :class="[dayDirection, dayMotion ? 'motion-on' : 'motion-off']">
             <div class="day-progress" aria-hidden="true"><span :style="{ transform: `scaleX(${((activeDays[0] || 0) + 1) / tripPlan.days.length})` }"></span></div>
@@ -83,9 +118,7 @@
             <article v-show="activeDays.includes(index)" :id="`day-${index}`" class="day-panel" role="tabpanel" :aria-labelledby="`day-tab-${index}`" :aria-hidden="!activeDays.includes(index)" :inert="!activeDays.includes(index)" tabindex="0">
               <header class="day-panel-heading">
                 <div>
-                  <p class="day-chapter">第 {{ index + 1 }} 天 <span> / </span> {{ formatDayDate(day.date) }}</p>
                   <h3>{{ dayTheme(day) }}</h3>
-                  <p class="day-facts">{{ day.attractions.length }} 个景点 · {{ visibleMeals(day).length }} 餐<template v-if="day.transportation"> · {{ day.transportation }}</template><template v-if="dayFare(day)"> · 公交地铁约 ¥{{ dayFare(day) }}</template><template v-if="day.hotel"> · 住 {{ day.hotel.name }}</template><span v-if="dayWeather(day)" class="day-weather" :class="{ wet: dayWeather(day)?.wet }"> · {{ dayWeather(day)?.text }}</span></p>
                 </div>
                 <div v-if="!editMode && !diyMode" class="day-actions">
                   <a-button size="small" :loading="activeRun?.kind === 'optimize' && runBusy" :disabled="busy" @click="optimizeCurrentDay">优化这一天</a-button>
@@ -95,25 +128,30 @@
                   </a-dropdown>
                 </div>
               </header>
-              <details v-if="day.description || day.route_notes" class="day-notes"><summary>今日安排说明</summary><p>{{ day.description }}</p><p v-if="day.route_notes">{{ day.route_notes }}</p></details>
-              <details v-if="dayAdjustments(day).length" class="day-notes"><summary>路线调整说明 · {{ dayAdjustments(day).length }} 项</summary><p v-for="note in dayAdjustments(day)" :key="note">{{ note }}</p></details>
+              <details class="day-notes">
+                <summary>安排说明</summary>
+                <p class="day-facts">{{ day.attractions.length }} 个景点 · {{ visibleMeals(day).length }} 餐<template v-if="day.transportation"> · {{ day.transportation }}</template><template v-if="dayFare(day)"> · 公交地铁约 ¥{{ dayFare(day) }}</template><template v-if="day.hotel"> · 住 {{ day.hotel.name }}</template><span v-if="dayWeather(day)" class="day-weather" :class="{ wet: dayWeather(day)?.wet }"> · {{ dayWeather(day)?.text }}</span></p>
+                <p v-if="day.description">{{ day.description }}</p>
+                <p v-if="day.route_notes">{{ day.route_notes }}</p>
+                <p v-for="note in dayAdjustments(day)" :key="note">{{ note }}</p>
+              </details>
               <p v-if="editMode" class="editor-note">拖动调整顺序，或在下方“地点详情”中新增、替换、移除。保存后重新校验时间，取消可还原。</p>
               <DayArrange v-if="editMode || diyMode" :day="day" :day-index="index" :day-count="tripPlan.days.length" v-model:auto-optimize="autoOptimize"
                 @reorder="(from, to) => reorderVisit(index, from, to)" @move="(item, target) => moveVisit(index, item, target)" @toggle-lock="item => toggleVisitLock(index, item)" />
-              <DayBudget v-if="!editMode && !diyMode && dayReports[day.date]" :report="dayReports[day.date]" :availability-issue="dayVenueIssue(day)" :busy="busy" @fix="openFixes(index)" @recheck="recheckSchedule" />
               <aside v-if="!editMode && !diyMode && dayPreparation(day).length" class="visit-preparation" aria-label="当天参观准备">
                 <div><strong>参观前先确认</strong><span>{{ dayPreparation(day).map(item => item.name).join('、') }} · 预约与入内条件尚需确认</span></div>
                 <button type="button" :disabled="prepLoading" @click="openPrep">{{ prepLoading ? '读取中…' : '查看要求与清单 ↗' }}</button>
               </aside>
-              <DayTimeline :availability-issue="dayVenueIssue(day)" :day="day" :editing="editMode" :selected-id="selectedStop" :ticket-enabled="!!savedId && !busy && !diyMode" @select="focusStop" @tickets="id => openTickets(day, id)" />
+              <DayTimeline :availability-issue="dayVenueIssue(day)" :day="day" :editing="editMode" :selected-id="selectedStop" :ticket-enabled="!!savedId && !busy && !diyMode" :actions-disabled="busy || editMode || diyMode" :load-photo="loadTimelinePhoto" @select="focusStop" @tickets="id => openTickets(day, id)" @fix="openFixes(index)" @recheck="recheckSchedule" />
               <div v-if="!day.schedule" class="day-flow" aria-label="当天游览和用餐顺序">
                 <div v-for="(stop, stopIndex) in dayFlow(day)" :key="`${stopIndex}-${stop.label}`" class="day-flow-stop" :class="`day-flow-${stop.type}`" :title="stop.label">
                   <span class="day-flow-kicker">{{ stop.kicker }}</span>
                   <span class="day-flow-name">{{ stop.label }}</span>
+                  <PlaceThumbnail :key="stop.label + (stop.image || '')" :image="stop.image" :load="() => loadTimelinePhoto(stop.label)" />
                 </div>
               </div>
 
-              <details class="place-details" :open="editMode || diyMode" @toggle="onPlaceDetailsToggle($event, index)">
+              <details class="place-details" :open="editMode || diyMode || !closedPlaceDetails.has(index)" @toggle="rememberPlaceDetails($event, index)">
                 <summary><span>{{ editMode || diyMode ? '编辑当天地点' : '地点详情' }}</span><small>地址、图片与费用</small></summary>
               <!-- 景点安排 -->
               <a-divider orientation="left"> 景点安排</a-divider>
@@ -161,18 +199,10 @@
 
                       <!-- 景点图片 -->
                       <div class="attraction-image-wrapper">
-                        <img
-                          :src="getAttractionImage(item.name, index)"
-                          :alt="item.name"
-                          class="attraction-image"
-                          loading="lazy"
-                          decoding="async"
-                          @error="handleImageError"
-                        />
+                        <PlaceThumbnail variant="attraction" :key="(item.item_id || item.name) + (item.image_url || '')" :image="item.image_url" :alt="item.name" :load="() => loadTimelinePhoto(item.name)" />
                         <div class="attraction-badge">
                           <span class="badge-number">{{ index + 1 }}</span>
                         </div>
-                        <span v-if="attractionPhotos[item.name]" class="image-disclaimer">配图示意</span>
                         <div class="price-tag">
                           {{ costLabel(item, "ticket_price", day.date) }}
                         </div>
@@ -249,15 +279,7 @@
                       <div v-if="editMode || diyMode" class="meal-edit-actions"><a-button size="small" @click="openAlternatives('meal', day.day_index, day.meals.indexOf(item), item)">换餐厅</a-button><a-button size="small" danger @click="removeMeal(day.day_index, day.meals.indexOf(item))">移除餐厅</a-button></div>
                       <!-- 美食图片 -->
                       <div class="meal-image-wrapper">
-                        <img
-                          :src="getMealImage(item, day.day_index)"
-                          :alt="item.name"
-                          class="meal-image"
-                          loading="lazy"
-                          decoding="async"
-                          @error="(e: Event) => handleImageError(e)"
-                        />
-                        <span v-if="mealPhotos[`${item.restaurant || item.name}_${day.day_index}`]" class="image-disclaimer">配图示意</span>
+                        <PlaceThumbnail variant="meal" :key="(item.item_id || item.restaurant || item.name) + (item.image_url || '')" :image="item.image_url" :alt="item.restaurant || item.name" :load="() => loadTimelinePhoto(item.restaurant || item.name)" />
                       </div>
                       <div class="meal-info">
                         <div class="meal-name">{{ item.restaurant || item.name }}</div>
@@ -303,12 +325,13 @@
           </div>
           <div v-show="extrasTab === 'overview'" id="overview" class="extras-panel">
             <p class="suggestion-copy">{{ currentAssessment }}</p>
+            <details v-if="ruleIssues.length" class="day-notes">
+              <summary>查看行程检查明细</summary>
+              <ul><li v-for="(issue, index) in ruleIssues" :key="index">{{ issue.message }}</li></ul>
+            </details>
             <div v-if="tripPlan.adjustment_notes?.length" class="suggestion-copy"><strong>本次规划的调整</strong><p v-for="note in tripPlan.adjustment_notes" :key="note">{{ note }}</p></div>
             <button v-if="tripPlan.overall_suggestions" class="suggestion-toggle" type="button" :aria-expanded="suggestionsExpanded" @click="suggestionsExpanded = !suggestionsExpanded">{{ suggestionsExpanded ? '收起原生成建议' : '查看原生成建议' }}</button>
             <template v-if="suggestionsExpanded"><p class="suggestion-copy">原生成建议可能未反映后续修改，当前状态请以上方校验为准。</p><p class="suggestion-copy">{{ tripPlan.overall_suggestions }}</p></template>
-          </div>
-          <div v-show="extrasTab === 'budget'" id="budget" class="extras-panel">
-            <TripCostPanel :trip-id="savedId" :version="savedVersion" :plan="tripPlan" :request="savedRequest" :report="costReport" :disabled="busy || editMode || diyMode" :enriching="enriching" @report="applyCostPreview" @enrich="enrichPrices" @saved="hotelQuotesSaved" />
           </div>
           <div v-if="savedRequest?.reference_sources?.length" v-show="extrasTab === 'references'" class="extras-panel reference-usage">
             <details v-for="source in savedRequest.reference_sources" :key="source.id"><summary>{{ source.title }} · 查看原文</summary><p class="source-original">{{ source.text }}</p></details>
@@ -327,15 +350,16 @@
           </div>
         </section>
       </div>
-      <aside class="result-aside" :class="{ 'assistant-open': agentOpen }" aria-label="地图与旅行助手">
+      <aside class="result-aside" aria-label="当天路线地图">
         <section id="map" class="aside-map" :class="{ 'map-open': mobileMapOpen }" aria-label="行程地图">
           <header class="map-heading"><div><small>当天路线<span v-if="mapLoading" role="status"> · 地图加载中…</span></small><strong>第 {{ (activeDays[0] || 0) + 1 }} 天 · {{ dayTheme(tripPlan.days[activeDays[0] || 0]) }}</strong></div><button type="button" class="map-overview" @click="selectedStop = ''; redrawDayMap()">全日路线</button><button class="map-close" type="button" aria-label="收起地图" @click="mobileMapOpen = false">×</button></header>
           <div id="amap-container" v-show="!mapError" style="width: 100%; height: 100%"></div>
           <div v-if="mapError" class="map-fallback"><p>{{ mapError }}</p><a-button @click="refreshMaps">重试地图</a-button></div>
           <footer class="map-caption">深色标记为景点 · 棕色为餐饮 · 灰色为住宿<br />实线为已查询轨迹，淡色直线仅表示顺序；入/出标记为门址参考，场内游览未绘制为交通。</footer>
         </section>
-        <AgentPanel v-show="agentOpen" ref="agentPanel" v-model="chatInput" :messages="chatMessages" :loading="chatLoading" :disabled="chatLoading || saving || editMode || diyMode" :prompts="agentPrompts" :format-actions="formatAgentActions" :open="agentOpen" @send="sendAgentMessage" @close="agentOpen = false" />
       </aside>
+    </div>
+      </div>
     </div>
 
     <a-empty v-else class="empty-state">
@@ -440,7 +464,7 @@ import { arrangementChangedDates, hasDraftChanges } from '@/utils/editPreview'
 import { useDraftGuard } from '@/utils/draftGuard'
 import { readApiJson } from '@/utils/httpResponse'
 import { forecastDisplay } from '@/utils/forecast'
-import type { PlanningRun, WeatherAdvice, WeatherCandidate, PlanIssue, TripPrep, StatusItem, FixProposal } from '@/types'
+import type { PlanningRun, WeatherAdvice, WeatherCandidate, PlanIssue, TripPrep, FixProposal } from '@/types'
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import message from 'ant-design-vue/es/message'
@@ -449,6 +473,7 @@ import type { TripPlan, Alternative, ChatTurn, TripFormData, SavedTrip, TripVers
 import { createTrip, readTrip, commitTrip, tripVersions, restoreTrip, selectSavedTrip, validateTrip, startRun, readRun, listRuns, cancelRun, watchRun, weatherCheck, planChecks, tripPrep, enrichTrip, dayFixes } from '@/services/trips'
 import { runMissing, runWatchRejected } from '@/utils/serviceError'
 import DayTimeline from '@/components/DayTimeline.vue'
+import PlaceThumbnail from '@/components/PlaceThumbnail.vue'
 import CostInput from '@/components/CostInput.vue'
 import TripCostPanel from '@/components/TripCostPanel.vue'
 import PlaceFactsPanel from '@/components/PlaceFactsPanel.vue'
@@ -457,13 +482,10 @@ import DayArrange, { VISIT_MIME } from '@/components/DayArrange.vue'
 import WeatherAdvicePanel from '@/components/WeatherAdvicePanel.vue'
 import TripPrepPanel from '@/components/TripPrepPanel.vue'
 import AgentPanel from '@/components/AgentPanel.vue'
-import ResultStatus from '@/components/ResultStatus.vue'
 import ConflictFixPanel from '@/components/ConflictFixPanel.vue'
-import DayBudget from '@/components/DayBudget.vue'
 import { useMotionPreference } from '@/utils/motionPreference'
 import { officialPriceNeedsUpdate } from '@/utils/factDescription'
 import { applicableHotelQuote } from '@/utils/hotelQuote'
-import type { DayDiagnosis } from '@/types'
 import { buildHandbookHtml, buildIcs, downloadFile } from '@/utils/handbook'
 import { apiUrl } from '@/services/api'
 import { lazyFeature } from '@/utils/lazyFeature'
@@ -489,7 +511,7 @@ const savedId = ref('')
 const savedVersion = ref(1)
 const savedRequest = ref<TripFormData | undefined>()
 const versions = ref<TripVersion[]>([])
-const historyOpen = ref(false)
+const workspaceView = ref<'daily' | 'budget' | 'prep' | 'history'>('daily')
 const saving = ref(false)
 const loadError = ref('')
 const lastSummary = ref<string[]>([])
@@ -497,25 +519,21 @@ const lastSummary = ref<string[]>([])
 const tripPlan = ref<TripPlan | null>(null)
 const visibleMeals = (day: TripPlan['days'][number]) => day.meals.filter(meal => (meal.restaurant || meal.name || '').trim())
 const dayFlow = (day: TripPlan['days'][number]) => {
-  const stops: { type: string; kicker: string; label: string }[] = []
+  const stops: { type: string; kicker: string; label: string; image?: string }[] = []
   const meal = (type: string) => visibleMeals(day).find(item => item.type === type)
   const addMeal = (type: string, kicker: string) => {
     const item = meal(type)
-    if (item) stops.push({ type: 'meal', kicker, label: item.restaurant || item.name })
+    if (item) stops.push({ type: 'meal', kicker, label: item.restaurant || item.name, image: item.image_url })
   }
   addMeal('breakfast', '早餐')
   const lunchAfter = Math.ceil(day.attractions.length / 2)
   day.attractions.forEach((item, index) => {
-    stops.push({ type: 'attraction', kicker: `景点 ${index + 1}`, label: item.name })
+    stops.push({ type: 'attraction', kicker: `景点 ${index + 1}`, label: item.name, image: item.image_url })
     if (index + 1 === lunchAfter) addMeal('lunch', '午餐')
   })
   addMeal('dinner', '晚餐')
   return stops
 }
-const routeCoverage = computed(() => {
-  const segments = tripPlan.value?.days.flatMap(day => day.schedule?.segments || []) || []
-  return `交通耗时已查询 ${segments.filter(s => s.status === 'verified').length} / ${segments.length} 段`
-})
 const currentAssessment = computed(() => {
   if (savedId.value && checksState.value !== 'ready') return checksState.value === 'error'
     ? '当前版本的行程检查未完成，请重试检查后再确认时间安排与费用。'
@@ -531,45 +549,35 @@ const currentAssessment = computed(() => {
   if (venueConflicts.length) return `${venueConflicts.map(issue => issue.message).join('；')}。请先调整参观安排，再确认当天是否可行。`
   return '按已查询交通与建议停留时长，各天时间安排通过校验。出行前仍需确认开放时间、预约和当天交通，费用请以实际预订为准。'
 })
-/** Only what needs action, each with a way to act on it. */
-const statusItems = computed<StatusItem[]>(() => {
-  if (!tripPlan.value) return []
-  const days = tripPlan.value.days
-  const items: StatusItem[] = []
-  const unchecked = days.filter(day => !day.schedule).length
-  const missing = days.flatMap(day => day.schedule?.segments || []).filter(s => s.status !== 'verified').length
-  if (unchecked) items.push({ text: `${unchecked} 天尚未校验时间`, action: 'recheck' })
-  if (missing) items.push({ text: `${missing} 段交通耗时缺失，相关到达时间无法计算`, action: 'recheck' })
-  const stale = Object.values(dayReports.value).reduce((sum, day) => sum + (day.stale_routes || 0), 0)
-  const undated = Object.values(dayReports.value).reduce((sum, day) => sum + (day.unknown_age_routes || 0), 0)
-  if (stale || undated) items.push({ text: stale ? `${stale} 段交通查询已超过 24 小时，建议出行前更新` : `${undated} 段交通缺少查询时间，建议更新`, action: 'recheck' })
-  for (const day of days) {
-    if (day.schedule?.conflicts.length) items.push({ text: `第${day.day_index + 1}天：${day.schedule.conflicts[0]}`, day: day.day_index, action: 'fix' })
-  }
-  for (const issue of ruleIssues.value) {
-    if (issue.severity === 'info') continue
-    items.push({ text: issue.message, day: issue.day_index ?? undefined, action: venueTimingIssues.has(issue.code) && issue.day_index != null ? 'fix' : issue.code === 'schedule_integrity' ? 'recheck' : issue.day_index != null ? 'day' : 'none' })
-  }
-  return items
-})
 const busy = computed(() => saving.value || chatLoading.value || runBusy.value)
-const costSummary = computed(() => !costReport.value || (!costReport.value.known_total && costReport.value.unknown_count) ? '费用待补充' : `已列参考小计 ¥${costReport.value.known_total.toLocaleString('zh-CN')}${costReport.value.assumptions.length ? '（含人数或房间数假设）' : ''}`)
 const agentOpen = ref(false)
+const agentLauncher = ref<HTMLButtonElement | null>(null)
+const closedPlaceDetails = ref(new Set<number>())
+const runSummaryOpen = ref(false)
 const agentPanel = ref<InstanceType<typeof AgentPanel> | null>(null)
-/** Desktop: focus the docked assistant. Narrow screens: open it as a bottom drawer. */
 async function openAgent() {
   agentOpen.value = true
   await nextTick()
-  document.getElementById('agent-input')?.focus({ preventScroll: true })
+  const input = document.getElementById('agent-input') as HTMLTextAreaElement | null
+  if (input && !input.disabled && window.matchMedia('(pointer: fine)').matches) input.focus({ preventScroll: true })
+  else document.getElementById('agent-close')?.focus({ preventScroll: true })
 }
-async function gotoDay(index: number) {
-  await selectDay(index)
-  document.getElementById('daily-itinerary')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+function closeAgent() {
+  if (!agentOpen.value) return
+  agentOpen.value = false
+  agentLauncher.value?.focus({ preventScroll: true })
+}
+function rememberPlaceDetails(event: Event, index: number) {
+  const details = event.currentTarget as HTMLDetailsElement
+  if (editMode.value || diyMode.value) return
+  if (details.open) closedPlaceDetails.value.delete(index)
+  else closedPlaceDetails.value.add(index)
 }
 function onMoreAction({ key }: { key: string | number }) {
   const actions: Record<string, () => unknown> = {
-    recheck: recheckSchedule, enrich: enrichPrices, weather: checkWeather, prep: openPrep,
-    history: () => { historyOpen.value = !historyOpen.value }, undo: undoLast,
+    recheck: recheckSchedule, enrich: enrichPrices, weather: showWeather, prep: openPrep,
+    history: () => { workspaceView.value = 'history' }, undo: undoLast,
+    'run-summary': () => { runSummaryOpen.value = true },
     image: exportAsImage, pdf: exportAsPDF, handbook: exportHandbook, calendar: exportCalendar,
   }
   void actions[String(key)]?.()
@@ -660,7 +668,7 @@ function exportCalendar() {
 const recommendHandler = (dayIdx: number) => ({ key }: { key: string | number }) => openDayRecommendations(key as PlaceKind, dayIdx)
 const extrasTab = ref('overview')
 const extraTabs = computed(() => [
-  { key: 'overview', label: '整体建议' }, { key: 'budget', label: '费用' },
+  { key: 'overview', label: '整体建议' },
   ...(savedRequest.value?.reference_sources?.length ? [{ key: 'references', label: `攻略来源 · ${savedRequest.value.reference_sources.length}` }] : []),
   { key: 'about', label: '数据来源说明' },
 ])
@@ -674,17 +682,14 @@ const factsReport = ref<FactReport | null>(null)
 let costGeneration = 0
 function applyCostPreview(report: CostReport | null) { costGeneration++; costReport.value = report }
 async function hotelQuotesSaved(saved: SavedTrip) { applySaved(saved); await loadVersions(); message.success('入住日期报价已保存，可在修改记录中撤销。') }
-const dayReports = ref<Record<string, DayDiagnosis>>({})
 const visitReminders = ref<TripPrep['reminders']>([])
 function dayPreparation(day: TripPlan['days'][number]) { return visitReminders.value.filter(item => item.date === day.date) }
-const ruleHints = computed(() => ruleIssues.value.filter(issue => issue.severity === 'info').map(issue => issue.message))
 async function loadChecks() {
   const checkGeneration = ++checksGeneration
   checksState.value = savedId.value ? 'loading' : 'idle'
   factsReport.value = null
   const generation = ++costGeneration
   costReport.value = null
-  dayReports.value = {}
   visitReminders.value = []
   ruleIssues.value = []
   if (!savedId.value) return
@@ -697,13 +702,17 @@ async function loadChecks() {
     ruleIssues.value = result.issues
     factsReport.value = result.fact_report
     if (generation === costGeneration) costReport.value = result.cost_report
-    dayReports.value = Object.fromEntries((result.days || []).map(day => [day.date, day]))
     checksState.value = 'ready'
   } catch {
     if (checkGeneration === checksGeneration && savedId.value === id && savedVersion.value === version) checksState.value = 'error'
   }
 }
-watch([savedId, savedVersion], () => { void loadChecks(); if (prep.value) { prep.value = null; void openPrep() } })
+watch([savedId, savedVersion], () => {
+  void loadChecks()
+  prep.value = null
+  prepError.value = ''
+  if (workspaceView.value === 'prep') void loadPrep()
+})
 const enriching = ref(false)
 /** Backfill Amap prices/opening hours and model ticket estimates for older trips; saved as one version. */
 async function enrichPrices() {
@@ -722,22 +731,42 @@ async function enrichPrices() {
 }
 const prep = ref<TripPrep | null>(null)
 const prepLoading = ref(false)
+const prepError = ref('')
 async function openPrep() {
-  if (prepLoading.value) return
+  workspaceView.value = 'prep'
+  void loadPrep()
+  await nextTick()
+  document.querySelector('.workspace-nav')?.scrollIntoView({ block: 'nearest' })
+}
+async function showWeather() {
+  workspaceView.value = 'daily'
+  await checkWeather()
+}
+async function loadPrep() {
+  if (prepLoading.value || prep.value) return
   prepLoading.value = true
+  prepError.value = ''
+  let id = savedId.value, version = savedVersion.value
   try {
     await ensureSaved()
-    const id = savedId.value, version = savedVersion.value
+    id = savedId.value
+    version = savedVersion.value
     const result = await tripPrep(id)
-    if (savedId.value !== id || savedVersion.value !== version || result.version !== version) return
-    prep.value = result
-    await nextTick()
-    document.querySelector('.prep-panel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-  } catch (e: any) { message.error(e.message) }
-  finally { prepLoading.value = false }
+    if (savedId.value === id && savedVersion.value === version) {
+      if (result.version === version) prep.value = result
+      else prepError.value = '行程已更新，请重新读取出行准备清单。'
+    }
+  } catch (e) {
+    if (savedId.value === id && savedVersion.value === version) {
+      prepError.value = e instanceof Error ? e.message : '暂时无法读取出行准备清单。'
+    }
+  } finally {
+    prepLoading.value = false
+    if (!runDisposed && workspaceView.value === 'prep' && (savedId.value !== id || savedVersion.value !== version)) {
+      void loadPrep()
+    }
+  }
 }
-const attractionCount = computed(() => tripPlan.value?.days.reduce((total, day) => total + day.attractions.length, 0) || 0)
-const mealCount = computed(() => tripPlan.value?.days.reduce((total, day) => total + visibleMeals(day).length, 0) || 0)
 function costKnown(place: any, field: string) { return place[field] != null && (place.cost_status === 'confirmed' || place.cost_status === 'estimated' || (!place.cost_status && place[field] > 0)) }
 function costLabel(place: any, field: string, visitDate?: string) {
   const quote=field==='estimated_cost'?applicableHotelQuote(place,visitDate):null
@@ -913,7 +942,6 @@ async function restoreVersion(target: number) {
     const trip = await restoreTrip(savedId.value, savedVersion.value, target)
     applySaved(trip)
     lastSummary.value = [`已恢复版本 ${target}，并保存为版本 ${trip.version}`]
-    attractionPhotos.value = {}; mealPhotos.value = {}
     try { await loadVersions() } catch { message.warning('已恢复，修改记录暂时无法读取') }
     await refreshMaps()
     message.success('行程已恢复')
@@ -936,7 +964,8 @@ function referenceUsage(candidate: ReferenceCandidate) {
 
 const sendAgentMessage = async (preset?: string) => {
   const prompt = (preset ?? chatInput.value).trim()
-  if (!prompt || !tripPlan.value || chatLoading.value || saving.value || editMode.value || diyMode.value) return
+  if (!prompt || !tripPlan.value || busy.value || editMode.value || diyMode.value) return
+  agentOpen.value = true
   chatLoading.value = true
   const beforeMessages = [...chatMessages.value]
   try {
@@ -949,7 +978,6 @@ const sendAgentMessage = async (preset?: string) => {
     applySaved(await readTrip(savedId.value))
     if (response.changed) {
       lastSummary.value = response.change_summary || []
-      attractionPhotos.value = {}; mealPhotos.value = {}
       try { await loadVersions() } catch { message.warning('修改已保存，记录暂时无法读取') }
       await refreshMaps()
       message.success('行程已更新，可撤销上次修改')
@@ -992,8 +1020,6 @@ const addResults = ref<any[]>([])
 const addManualName = ref('')
 const addManualAddress = ref('')
 
-const attractionPhotos = ref<Record<string, string>>({})
-const mealPhotos = ref<Record<string, string>>({})
 const activeSection = ref('overview')
 const activeDays = ref<number[]>([0])
 const selectedStop = ref('')
@@ -1003,8 +1029,8 @@ const dayTheme = (day: TripPlan['days'][number] | undefined) => day?.attractions
 const dayAdjustments = (day: TripPlan['days'][number]) => (tripPlan.value?.adjustment_notes || []).filter(note => note.startsWith(`第${day.day_index + 1}天`))
 const venueTimingIssues = new Set(['closed_day', 'opening_hours_conflict', 'opening_weekday_uncovered', 'park_last_entry', 'park_closing_time', 'inner_venue_closed', 'inner_venue_last_entry'])
 const dayVenueIssue = (day: TripPlan['days'][number]) => ruleIssues.value.filter(issue => venueTimingIssues.has(issue.code) && issue.day_index === day.day_index).map(issue => issue.message).join('；')
-const dayState = (day: TripPlan['days'][number]) => savedId.value && checksState.value !== 'ready' ? (checksState.value === 'error' ? '行程检查待重试' : '行程检查中') : ruleIssues.value.some(issue => venueTimingIssues.has(issue.code) && issue.day_index === day.day_index) ? '开放时间待调整' : ruleIssues.value.some(issue => issue.code === 'daily_attraction_limit' && issue.day_index === day.day_index) ? '景点数量待调整' : !day.schedule ? '时间待校验' : day.schedule.conflicts.length ? '时间待调整' : day.schedule.status === 'unverified' ? '交通待补齐' : '按已知条件可安排'
 async function openMobileMap() {
+  workspaceView.value = 'daily'
   mobileMapOpen.value = true
   await nextTick()
   await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
@@ -1031,7 +1057,7 @@ function cancelDayHeightAnimation() {
 }
 onUnmounted(cancelDayHeightAnimation)
 // The requested day-card animation has its own visible, remembered control.
-const { enabled: dayMotion, toggle: toggleDayMotion } = useMotionPreference()
+const { enabled: dayMotion } = useMotionPreference()
 watch(dayMotion, () => { daySwitchRevision++; cancelDayHeightAnimation() })
 const formatDayDate = (value: string) => {
   const date = new Date(`${value}T12:00:00`)
@@ -1065,7 +1091,6 @@ const selectDay = async (index: number) => {
   // A date selected from the pinned mobile tabs should open at its beginning,
   // rather than keeping the reader halfway down the newly selected day.
   if (returnToDayStart) panel?.scrollIntoView({ block: 'start', behavior: 'instant' })
-  await handleActiveDaysChange([index])
 }
 const handleDayTabKey = async (event: KeyboardEvent, index: number) => {
   const count = tripPlan.value?.days.length || 0
@@ -1111,7 +1136,6 @@ onMounted(async () => {
   if (runDisposed) return
   observeMapSize()
   void initMap()
-  if (tripPlan.value?.days.length) void loadPhotosForDay(0)
   void reconnectRun()
   window.addEventListener('keydown', onUndoKey)
 })
@@ -1123,12 +1147,6 @@ onUnmounted(() => {
   mapResource.dispose()
   map?.destroy()
 })
-
-const handleActiveDaysChange = async (keys: string | number | Array<string | number>) => {
-  const opened = (Array.isArray(keys) ? keys : [keys]).map(Number).filter(Number.isInteger)
-  await nextTick()
-  opened.forEach(index => { void loadPhotosForDay(index) })
-}
 
 const goBack = () => {
   router.push('/')
@@ -1250,6 +1268,7 @@ function applyWeatherCandidate(dayIdx: number, itemId: string, candidate: Weathe
 // 切换编辑模式
 const toggleEditMode = () => {
   if (chatLoading.value || saving.value) return
+  workspaceView.value = 'daily'
   editMode.value = true
   // 保存原始数据用于取消编辑
   originalPlan.value = JSON.parse(JSON.stringify(tripPlan.value))
@@ -1282,7 +1301,6 @@ const cancelEdit = () => {
   originalPlan.value = null
   resetDraftHistory()
   void refreshMaps()
-  if (tripPlan.value) void loadPhotosForDay(activeDays.value[0])
   message.info('已取消')
 }
 
@@ -1360,7 +1378,6 @@ const draftChanged = (dayIdx: number, record = true) => {
   day.planned_start_times = {}
   day.route_notes = ''
   void refreshMaps()
-  void loadPhotosForDay(dayIdx)
 }
 const applyPlace = (kind: PlaceKind, dayIdx: number, itemIdx: number, item: any) => {
   if (!tripPlan.value || saving.value || chatLoading.value) return false
@@ -1525,22 +1542,7 @@ const escapeHtml = (value: unknown): string => String(value ?? '').replace(/[&<>
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 })[char] || char)
 
-// 获取美食图片
-const getMealImage = (meal: any, dayIndex: number): string => {
-  const searchName = meal.restaurant || meal.name
-  const key = `${searchName}_${dayIndex}`
-
-  if (mealPhotos.value[key]) {
-    return mealPhotos.value[key]
-  }
-
-  const showName = escapeHtml((meal.restaurant || meal.name || '餐饮推荐').slice(0, 16))
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240"><style>rect{fill:#f5f5f7}text,path{fill:#727277}</style><rect width="400" height="240"/><path d="M183 68v27m8-27v27m8-27v27m-8 0v40m27-67v67" stroke="#888" stroke-width="2" fill="none"/><text x="200" y="175" text-anchor="middle" font-family="system-ui,sans-serif" font-size="14">${showName}</text><text x="200" y="199" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10">暂无实景图片</text></svg>`
-
-  return svgToDataUrl(svg)
-}
-
-// 同一个查询只请求一次；仅加载当前展开日期的图片
+// The timeline and the place details share the same photo lookup.
 const photoRequests = new Map<string, Promise<string | null>>()
 const fetchPhoto = (name: string, city: string): Promise<string | null> => {
   const key = `${city}:${name}`
@@ -1553,68 +1555,7 @@ const fetchPhoto = (name: string, city: string): Promise<string | null> => {
   }
   return photoRequests.get(key)!
 }
-
-const loadPhotosForDay = async (dayIndex: number) => {
-  // Details start folded. Opening another day or saving does not fetch hidden images.
-  if (runDisposed || !activeDays.value.includes(dayIndex) || !document.getElementById(`day-${dayIndex}`)?.querySelector('.place-details[open]')) return
-  const plan = tripPlan.value
-  const day = plan?.days[dayIndex]
-  if (!plan || !day) return
-
-  const attractionTasks = day.attractions.map(async attraction => {
-    if (attractionPhotos.value[attraction.name]) return
-    const photo = attraction.image_url || await fetchPhoto(attraction.name, plan.city)
-    if (photo) attractionPhotos.value[attraction.name] = photo
-  })
-  const mealTasks = day.meals.map(async meal => {
-    const name = meal.restaurant || meal.name || ''
-    const key = `${name}_${day.day_index}`
-    if (mealPhotos.value[key]) return
-    if (meal.image_url) {
-      mealPhotos.value[key] = meal.image_url
-      return
-    }
-    for (const query of [name]) {
-      if (!query) continue
-      const photo = await fetchPhoto(query, plan.city)
-      if (photo) {
-        mealPhotos.value[key] = photo
-        break
-      }
-    }
-  })
-  await Promise.all([...attractionTasks, ...mealTasks])
-}
-function onPlaceDetailsToggle(event: Event, dayIndex: number) {
-  if ((event.target as HTMLDetailsElement).open) void loadPhotosForDay(dayIndex)
-}
-
-// 获取景点图片
-const getAttractionImage = (name: string, _index: number): string => {
-  if (attractionPhotos.value[name]) {
-    return attractionPhotos.value[name]
-  }
-
-  const shortName = escapeHtml(name.slice(0, 16))
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240"><style>rect{fill:#f5f5f7}text{fill:#727277}</style><rect width="400" height="240"/><g fill="none" stroke="#888" stroke-width="1.8" stroke-linejoin="round"><path d="m175 82 25-12 25 12v6h-50v-6Zm0 48h50m-45-37v31m13-31v31m14-31v31m13-31v31"/></g><text x="200" y="171" text-anchor="middle" font-family="system-ui,sans-serif" font-size="14">${shortName}</text><text x="200" y="195" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10">暂无实景图片</text></svg>`
-
-  return svgToDataUrl(svg)
-}
-
-// SVG转data URL (安全替代unescape)
-const svgToDataUrl = (svg: string): string => {
-  const encoded = new TextEncoder().encode(svg)
-  let binary = ''
-  encoded.forEach(b => binary += String.fromCharCode(b))
-  return 'data:image/svg+xml;base64,' + btoa(binary)
-}
-
-// 图片加载失败时的处理
-const handleImageError = (event: Event) => {
-  const img = event.target as HTMLImageElement
-  // 使用灰色占位图
-  img.src = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="400" height="300"%3E%3Crect width="400" height="300" fill="%23f0f0f0"/%3E%3Ctext x="50%25" y="50%25" dominant-baseline="middle" text-anchor="middle" font-family="sans-serif" font-size="18" fill="%23999"%3E图片加载失败%3C/text%3E%3C/svg%3E'
-}
+const loadTimelinePhoto = (name: string) => tripPlan.value ? fetchPhoto(name, tripPlan.value.city) : Promise.resolve(null)
 
 // Capture only an export snapshot. The displayed day, theme and form remain unchanged.
 const exporting = ref(false)
@@ -1875,17 +1816,6 @@ const addAttractionMarkers = (AMap: any) => {
   margin-bottom: 12px;
   border-radius: 8px;
   overflow: hidden;
-}
-
-.attraction-image {
-  width: 100%;
-  height: 200px;
-  object-fit: cover;
-  transition: transform 0.3s ease;
-}
-
-.attraction-image-wrapper:hover .attraction-image {
-  transform: scale(1.05);
 }
 
 .attraction-badge {
@@ -2316,17 +2246,6 @@ const addAttractionMarkers = (AMap: any) => {
   margin: -12px -12px 10px -12px;
 }
 
-.meal-image {
-  width: 100%;
-  height: 160px;
-  object-fit: cover;
-  transition: transform 0.3s ease;
-}
-
-.meal-card:hover .meal-image {
-  transform: scale(1.05);
-}
-
 .meal-info {
   padding: 4px 0;
 }
@@ -2667,8 +2586,6 @@ const addAttractionMarkers = (AMap: any) => {
 .main-content :deep(.ant-list-item:hover) { transform: none; }
 .main-content :deep(.ant-list-item .ant-card:hover) { transform: translateY(-3px); border-color: var(--color-border); box-shadow: var(--shadow-raised); }
 .attraction-image-wrapper, .meal-image-wrapper { border-radius: 10px; }
-.attraction-image { height: 180px; }
-.image-disclaimer { position: absolute; right: 9px; bottom: 9px; z-index: 1; padding: 3px 7px; border-radius: 6px; background: rgba(26, 44, 44, .7); color: var(--color-on-primary); font-size: 10px; line-height: 1.3; }
 .attraction-badge { background: var(--color-primary); box-shadow: 0 4px 12px rgba(16,83,79,.22); }
 .price-tag { background: var(--color-primary); border-radius: 8px; box-shadow: none; }
 .hotel-card { background: var(--color-subtle) !important; }

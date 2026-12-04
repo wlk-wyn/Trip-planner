@@ -9,7 +9,6 @@
           </router-link>
           <nav class="header-tools" aria-label="全局导航">
             <router-link to="/" class="new-trip">新旅行</router-link>
-            <button type="button" class="motion-toggle" :aria-pressed="motionEnabled" :aria-label="motionEnabled ? '关闭页面动效' : '开启页面动效'" @click="toggleMotion">动效<span aria-hidden="true"> {{ motionEnabled ? '开' : '关' }}</span></button>
             <button type="button" class="theme-toggle" :aria-label="dark ? '切换浅色模式' : '切换暗色模式'" :aria-pressed="dark" @click="toggleTheme">
               <svg v-if="!dark" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.5 14A8.7 8.7 0 0 1 10 3.5 8.7 8.7 0 1 0 20.5 14Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
               <svg v-else viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
@@ -37,7 +36,7 @@ import './styles/theme.css'
 import './styles/travel-design.css'
 import './styles/motion.css'
 import { useMotionPreference, syncMotionPreference } from './utils/motionPreference'
-const { enabled: motionEnabled, toggle: toggleMotion } = useMotionPreference()
+const { enabled: motionEnabled } = useMotionPreference()
 syncMotionPreference()
 const dark = ref(document.documentElement.dataset.theme === 'dark')
 const theme = computed(() => ({

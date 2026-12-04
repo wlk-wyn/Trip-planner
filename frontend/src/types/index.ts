@@ -473,7 +473,6 @@ export interface TripPrep {
 }
 
 /** One actionable line in the result page status strip. */
-export interface StatusItem { text: string; day?: number; action: 'day' | 'fix' | 'recheck' | 'none' }
 
 /** A validated repair option for a conflicting day; `day` is the full replacement DayPlan. */
 export interface FixProposal {

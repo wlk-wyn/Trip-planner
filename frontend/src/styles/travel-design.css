@@ -155,3 +155,112 @@
 @media(prefers-reduced-motion:reduce) {
   #app .travel-redesign .day-tabs button { transition: none; }
 }
+
+/* Conversation-first planning and the saved-trip workspace. */
+#app .agent-home, #app .agent-workspace {
+  --agent-action: #17483d;
+  --agent-ink: #17483d;
+  --agent-tint: #edf5ef;
+  --agent-panel: #fcfdfc;
+  --travel-page: var(--color-surface);
+}
+:root[data-theme=dark] #app :is(.agent-home, .agent-workspace) {
+  --agent-action: #266451;
+  --agent-ink: #a6d4c0;
+  --agent-tint: #273831;
+  --agent-panel: #1b211e;
+}
+#app .home-container.agent-home { min-height: calc(100svh - 144px); padding: clamp(66px, 13vh, 122px) 24px 48px; background: var(--color-surface); }
+#app .agent-home .page-header { display: block; margin: 0 auto 36px; padding: 0; }
+#app .agent-home .hero-copy { padding: 0; }
+#app .agent-home .page-title { font-size: clamp(32px, 5vw, 45px); letter-spacing: -.045em; margin: 0; }
+#app .agent-home .page-subtitle { margin: 12px auto 0; font-size: 15px; }
+#app .agent-home .travel-workspace, #app .agent-home .planning-recovery { display: block; width: min(100%, 690px); margin-inline: auto; }
+#app .agent-home .planning-recovery { display: flex; }
+#app .agent-home .intake-thread { margin: 0 0 14px; }
+#app .agent-home .intake-bubble.user { background: var(--agent-tint); color: var(--color-text); }
+#app .agent-home .idea-composer { border-radius: 16px; background: var(--color-surface); box-shadow: 0 5px 20px #132c1510; }
+#app .agent-home .idea-composer:focus-within { border-color: var(--agent-ink); box-shadow: 0 0 0 2px var(--agent-tint); }
+#app .agent-home .idea-input.ant-input { min-height: 78px; }
+#app .agent-home .idea-send.ant-btn { border-radius: 9px; min-height: 38px; background: var(--agent-action); font-weight: 600; }
+#app .agent-home .idea-send.ant-btn:not(:disabled):hover { background: #245e50; }
+#app .agent-home .idea-send.ant-btn:disabled { background: var(--color-subtle); color: var(--color-muted); }
+#app .agent-home .travel-scenes { margin-top: 13px; text-align: center; }
+#app .agent-home .scene-grid { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 0; }
+#app .agent-home .scene-grid button { display: inline-flex; flex-direction: row; align-items: center; padding: 7px 11px; border-radius: 9px; font: inherit; font-size: 12px; }
+#app .agent-home .scene-grid button span { color: var(--color-muted); }
+#app .agent-home .advanced-entry { justify-content: center; margin-top: 10px; padding: 0; border: 0; }
+#app .agent-home .advanced-toggle { gap: 6px; color: var(--color-muted); font-size: 12px; font-weight: 500; }
+#app .agent-home .trip-library { max-width: 690px; margin: 45px auto 0; padding: 14px 0 0; border: 0; border-top: 1px solid var(--color-border); border-radius: 0; }
+#app .agent-home .trip-library h2 { font-size: 15px; }
+#app .agent-home .trip-list { grid-template-columns: 1fr; gap: 8px; }
+#app .agent-home .trip-list button { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; }
+#app .agent-home .trip-list button small { margin-inline-start: auto; }
+
+#app .result-container.agent-workspace { max-width: 1600px; padding: 0; background: var(--color-surface); }
+#app .agent-workspace .workspace-grid { min-height: calc(100svh - 60px); }
+#app .agent-workspace .workspace-plan { min-width: 0; max-width: 1320px; margin-inline: auto; padding: 25px clamp(18px, 3vw, 42px) 64px; }
+#app .agent-workspace .assistant-dock { position: fixed; right: max(24px, env(safe-area-inset-right)); bottom: calc(22px + env(safe-area-inset-bottom)); z-index: 32; }
+#app .agent-workspace .assistant-launcher { display: grid; place-items: center; width: 54px; height: 54px; padding: 0; border: 1px solid transparent; border-radius: 50%; background: var(--agent-action); color: #fff; box-shadow: 0 4px 18px #132c1530; cursor: pointer; }
+#app .agent-workspace .assistant-launcher svg { width: 25px; height: 25px; }
+#app .agent-workspace .assistant-dock > .agent-panel { position: absolute; right: calc(100% + 11px); bottom: 0; width: min(560px, calc(100vw - 116px)); height: min(380px, calc(100dvh - 44px - env(safe-area-inset-bottom))); padding: 14px 16px; border: 1px solid var(--color-border); border-radius: 18px; background: var(--agent-panel); box-shadow: 0 8px 32px #0003; transform-origin: right bottom; }
+.agent-pop-enter-active, .agent-pop-leave-active { transition: transform 340ms cubic-bezier(.22,.7,.24,1), clip-path 340ms cubic-bezier(.22,.7,.24,1), opacity 180ms ease; clip-path: inset(0 round 18px); }
+.agent-pop-enter-from, .agent-pop-leave-to { transform: translateX(12px) scaleX(.9); clip-path: inset(0 0 0 100% round 18px); opacity: 0; }
+#app .agent-workspace .result-head { flex-direction: row; align-items: start; justify-content: space-between; gap: 12px; padding: 0; margin: 0 0 12px; text-align: start; }
+#app .agent-workspace .result-title { width: auto; }
+#app .agent-workspace .result-title h1 { font-size: clamp(26px, 3vw, 35px); line-height: 1.3; letter-spacing: -.035em; }
+#app .agent-workspace .result-title h1 .trip-duration { margin: 0; font: inherit; color: inherit; white-space: nowrap; }
+#app .agent-workspace .travel-dates { margin: 5px 0 0; font-size: 13px; }
+#app .agent-workspace .head-actions { justify-content: flex-end; gap: 6px; }
+#app .agent-workspace .head-actions .ant-btn, #app .agent-workspace .mobile-map-toggle { border-radius: 8px; padding: 0 10px; }
+#app .agent-workspace .workspace-nav { display: flex; gap: clamp(12px, 2vw, 24px); flex-wrap: wrap; margin-bottom: 12px; border-bottom: 1px solid var(--color-border); }
+#app .agent-workspace .workspace-nav button { padding: 9px 0 10px; border: 0; border-bottom: 2px solid transparent; background: none; font: inherit; font-size: 13px; color: var(--color-muted); white-space: nowrap; cursor: pointer; }
+#app .agent-workspace .workspace-nav button[aria-pressed=true] { color: var(--agent-ink); border-color: var(--agent-ink); font-weight: 650; }
+#app .agent-workspace .workspace-nav button:disabled { opacity: .55; cursor: not-allowed; }
+#app .agent-workspace .result-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+#app .agent-workspace .result-aside { position: static; height: auto; margin-top: 0; }
+#app .agent-workspace .daily-itinerary { margin: 0 0 22px; }
+#app .agent-workspace .map-heading { padding: 10px 12px; }
+#app .agent-workspace .map-caption { padding: 8px 12px; }
+#app .agent-workspace .aside-map { border: 1px solid var(--color-border); border-radius: 14px; }
+#app .agent-workspace .day-tabs { padding: 2px 0 10px; margin: 0; gap: 7px; background: var(--color-surface); }
+#app .agent-workspace .day-tabs button { flex: 0 0 auto; min-height: 38px; padding: 7px 10px; gap: 2px; border-radius: 8px; border-color: var(--color-border); }
+#app .agent-workspace .day-tabs button.selected { background: var(--agent-tint); color: var(--agent-ink); }
+#app .agent-workspace .day-tabs .tab-date { font-size: 12px; font-weight: 600; }
+#app .agent-workspace .day-panel { padding: 15px 16px; border: 1px solid var(--color-border); border-radius: 14px; }
+#app .agent-workspace .day-panel-heading { flex-wrap: wrap; margin-bottom: 9px; gap: 6px 12px; }
+#app .agent-workspace .day-panel-heading h3 { margin: 0 0 3px; font-size: 20px; overflow-wrap: anywhere; }
+#app .agent-workspace .day-actions { flex-wrap: wrap; }
+#app .agent-workspace .day-notes { margin: 6px 0; }
+#app .agent-workspace .schedule { margin: 11px 0; padding: 0; background: transparent; }
+#app .agent-workspace .timeline { margin: 10px 0; }
+#app .agent-workspace .timeline-stop { grid-template-columns: 57px 12px minmax(0, 1fr); gap: 10px; padding-top: 6px; padding-bottom: 8px; }
+#app .agent-workspace .timeline > li:not(:last-child)::before { left: 72px; }
+#app .agent-workspace .stop-content h4 { font-size: 15px; }
+#app .agent-workspace .stop-time strong { font-size: 14px; }
+#app .agent-workspace .transfer { margin: 0 0 5px 89px; padding: 0; max-width: none; background: transparent; }
+#app .agent-workspace .stop-wait { margin-left: 89px; }
+#app .agent-workspace #budget { padding: 0; }
+
+@media (min-width: 1024px) {
+  #app .agent-workspace .aside-map { height: min(52vh, 460px); min-height: 250px; }
+  #app .agent-workspace .result-layout { grid-template-columns: minmax(0, 1.6fr) minmax(245px, 1fr); }
+  #app .agent-workspace .result-aside { position: sticky; top: 16px; margin-top: 54px; }
+}
+@media (max-width: 1023px) {
+  #app .agent-workspace.is-editing .assistant-dock { display: none; }
+}
+@media (max-width: 680px) {
+  #app .agent-workspace .assistant-dock { right: max(14px, env(safe-area-inset-right)); bottom: calc(14px + env(safe-area-inset-bottom)); }
+  #app .agent-workspace .assistant-dock > .agent-panel { right: 0; bottom: calc(100% + 8px); width: calc(100vw - 30px); height: min(365px, calc(100dvh - 99px - env(safe-area-inset-bottom))); }
+}
+@media (max-width: 640px) {
+  #app .home-container.agent-home { padding: 58px 16px 24px; }
+  #app .agent-home .page-header { margin-bottom: 24px; }
+  #app .agent-home .page-subtitle { font-size: 14px; }
+  #app .agent-home .idea-actions { justify-content: space-between; }
+  #app .agent-workspace .workspace-plan { padding-inline: 14px; }
+  #app .agent-workspace .result-head { flex-wrap: wrap; }
+  #app .agent-workspace .head-actions { justify-content: flex-start; }
+  #app .agent-workspace .workspace-nav button { min-height: 44px; }
+}

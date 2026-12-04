@@ -39,9 +39,25 @@
           <span>{{ item.item }} <small>· {{ item.reason }}</small></span>
         </label>
         <p class="muted">{{ prep.weather_note }}</p>
+
+        <h3>自定义待办</h3>
+        <ul v-if="customItems.length" class="custom-items">
+          <li v-for="item in customItems" :key="item.id">
+            <label class="check">
+              <input type="checkbox" :checked="item.done" @change="toggleCustom(item.id)" />
+              <span>{{ item.text }}</span>
+            </label>
+            <button type="button" class="remove-item" :aria-label="`删除待办：${item.text}`" @click="removeCustom(item.id)">删除</button>
+          </li>
+        </ul>
+        <form class="custom-entry" @submit.prevent="addCustom">
+          <input v-model="customText" aria-label="自定义待办内容" maxlength="120" placeholder="例如：提前下载离线地图" />
+          <button type="submit" :disabled="!customText.trim()">添加</button>
+        </form>
+        <p v-if="customStorageError" class="muted" role="status">浏览器暂时无法保存自定义待办，关闭后可能丢失。</p>
       </div>
     </div>
-    <p class="muted">{{ prep.note }} 勾选仅为个人核对记录，只保存在当前浏览器，不代表平台已验证预订。</p>
+    <p class="muted">{{ prep.note }} 勾选和自定义待办保存在当前浏览器。勾选仅供个人核对，预订状态请以平台为准。</p>
   </section>
 </template>
 
@@ -54,11 +70,50 @@ const props = defineProps<{ prep: TripPrep; tripId: string }>()
 const emit = defineEmits<{ close: [] }>()
 const storageKey = computed(() => `tripPrepChecked:v2:${props.tripId}`)
 const checked = ref(new Set<string>(read()))
+type CustomItem = { id: string; text: string; done: boolean }
+const customKey = computed(() => `tripPrepCustom:v1:${props.tripId}`)
+const customItems = ref<CustomItem[]>(readCustom())
+const customText = ref('')
+const customStorageError = ref(false)
 
 function read(): string[] {
   try { return checkedPreparation(localStorage.getItem(`tripPrepChecked:v2:${props.tripId}`)) } catch { return [] }
 }
 watch(storageKey, () => { checked.value = new Set(read()) })
+watch(customKey, () => {
+  customItems.value = readCustom()
+  customText.value = ''
+  customStorageError.value = false
+})
+
+function readCustom(): CustomItem[] {
+  try {
+    const data: unknown = JSON.parse(localStorage.getItem(customKey.value) || '[]')
+    return Array.isArray(data) ? data.filter((item): item is CustomItem =>
+      !!item && typeof item.id === 'string' && typeof item.text === 'string'
+      && !!item.text.trim() && item.text.length <= 120 && typeof item.done === 'boolean'
+    ) : []
+  } catch { return [] }
+}
+function saveCustom(items: CustomItem[]) {
+  customItems.value = items
+  try {
+    localStorage.setItem(customKey.value, JSON.stringify(items))
+    customStorageError.value = false
+  } catch { customStorageError.value = true }
+}
+function addCustom() {
+  const text = customText.value.trim()
+  if (!text || text.length > 120) return
+  saveCustom([...customItems.value, { id: crypto.randomUUID(), text, done: false }])
+  customText.value = ''
+}
+function toggleCustom(id: string) {
+  saveCustom(customItems.value.map(item => item.id === id ? { ...item, done: !item.done } : item))
+}
+function removeCustom(id: string) {
+  saveCustom(customItems.value.filter(item => item.id !== id))
+}
 const key = (...parts: string[]) => parts.join('|')
 function toggle(id: string) {
   const next = new Set(checked.value)
@@ -72,8 +127,8 @@ const ids = computed(() => [
   ...props.prep.stays.filter(s => s.name).map(stayPreparationKey),
   ...props.prep.packing.map(p => key('p', p.item)),
 ])
-const totalCount = computed(() => ids.value.length)
-const doneCount = computed(() => ids.value.filter(id => checked.value.has(id)).length)
+const totalCount = computed(() => ids.value.length + customItems.value.length)
+const doneCount = computed(() => ids.value.filter(id => checked.value.has(id)).length + customItems.value.filter(item => item.done).length)
 const shortDate = (value: string) => { const [, m, d] = value.split('-'); return `${Number(m)}月${Number(d)}日` }
 </script>
 
@@ -90,5 +145,16 @@ h3 { font-size: 13px; font-weight: 600; margin: 16px 0 8px; }
 .policy-source a { color: var(--color-primary, #0071e3); }
 .check em { display: block; font-style: normal; color: var(--color-warning); font-size: 12px; margin-left: 4px; }
 .check small, .muted { color: var(--color-muted); font-size: 12px; line-height: 1.7; }
+.custom-items { margin: 0 0 8px; padding: 0; list-style: none; }
+.custom-items li { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.custom-items label { min-width: 0; overflow-wrap: anywhere; }
+.remove-item { flex: none; padding: 6px 2px; border: 0; background: none; color: var(--color-muted); font: inherit; font-size: 12px; cursor: pointer; }
+.remove-item:hover { color: var(--color-danger); }
+.custom-entry { display: flex; gap: 8px; }
+.custom-entry input, .custom-entry button { min-height: 36px; padding: 6px 10px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); color: var(--color-text); font: inherit; }
+.custom-entry input { flex: 1; min-width: 0; }
+.custom-entry input::placeholder { color: var(--color-muted); }
+.custom-entry button { flex: none; cursor: pointer; }
+.custom-entry button:disabled { color: var(--color-muted); cursor: default; }
 @media (max-width: 720px) { .columns { grid-template-columns: minmax(0, 1fr); } }
 </style>

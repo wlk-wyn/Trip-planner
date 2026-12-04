@@ -1,16 +1,12 @@
 <template>
-  <div class="home-container home-redesign">
+  <div class="home-container home-redesign agent-home">
     <div class="page-header">
       <div class="hero-copy">
-        <div class="eyebrow">旅途有方 · 你的旅行助手</div>
-        <h1 class="page-title">下一程。<br class="home-title-break"><span>刚刚好。</span></h1>
-        <p class="page-subtitle">从目的地到每日路线，把收藏的攻略变成走得通的行程。</p>
+        <h1 class="page-title">下一站，想去哪儿？</h1>
+        <p class="page-subtitle">告诉我目的地、出行时间和你想怎么逛，我来排每天的路线。</p>
       </div>
     </div>
 
-    <button v-if="latestTrip && !loading" type="button" class="resume-trip" @click="library?.open(latestTrip.id)">
-      <span>继续上次的旅行</span><strong>{{ latestTrip.city }} · {{ latestTrip.start_date }} — {{ latestTrip.end_date }}</strong><span aria-hidden="true">→</span>
-    </button>
     <section v-if="!loading && (pendingPlan || recoveryError)" class="planning-recovery" aria-label="恢复上次规划" role="status">
       <div><strong>上次规划还未确认完成</strong>
         <p v-if="pendingPlan?.request">{{ pendingPlan.request.city }} · {{ pendingPlan.request.start_date }} — {{ pendingPlan.request.end_date }}</p>
@@ -20,11 +16,22 @@
     </section>
     <div class="travel-workspace">
     <section class="form-card" aria-label="规划旅行"><div class="planner-body">
-      <div class="planner-title"><h2>规划一段新旅程</h2><span>先定方向，再安排细节</span></div>
-      <div class="trip-quick-fields">
-        <label>目的地<a-input v-model:value="formData.city" placeholder="想去哪个城市？" :disabled="loading || intakeLoading" aria-label="旅行目的地" /></label>
-        <label>出发日期<a-date-picker :value="pickerValue(formData.start_date)" @update:value="value => setDate('start_date', value)" placeholder="选择日期" :disabled-date="disabledDate" :disabled="loading || intakeLoading" aria-label="旅行出发日期" /></label>
-        <label>返程日期<a-date-picker :value="pickerValue(formData.end_date)" @update:value="value => setDate('end_date', value)" placeholder="选择日期" :disabled-date="disabledDate" :disabled="loading || intakeLoading" aria-label="旅行返程日期" /></label>
+      <div v-if="intakeHistory.length" class="intake-thread" aria-live="polite">
+        <div v-for="(turn, index) in intakeHistory" :key="index" :class="['intake-bubble', turn.role]">
+          <span class="bubble-author">{{ turn.role === 'user' ? '你' : '旅行助手' }}</span>
+          <p>{{ turn.content }}</p>
+        </div>
+        <div v-if="intakeResult" class="intake-summary">
+          <span v-if="intakeResult.city"> {{ intakeResult.city }}</span>
+          <span v-if="intakeResult.start_date"> {{ intakeResult.start_date }}{{ intakeResult.end_date && intakeResult.end_date !== intakeResult.start_date ? ` — ${intakeResult.end_date}` : '' }}</span>
+          <span v-if="intakeResult.travel_days">{{ intakeResult.travel_days }} 天</span>
+          <span v-if="intakeResult.party_size">{{ intakeResult.party_size }} 人</span>
+          <span v-if="intakeResult.room_count">每晚 {{ intakeResult.room_count }} 间</span>
+          <span v-if="intakeResult.budget_mode === 'deferred'">预算稍后再定</span>
+          <span v-else-if="intakeResult.destination_budget != null">目的地内全体预算 ¥{{ intakeResult.destination_budget }}</span>
+          <span v-if="!intakeResult.ready">其余信息可以继续告诉我</span>
+        </div>
+        <button v-if="budgetPending" class="reference-text-button" type="button" :disabled="intakeLoading || loading || referenceBusy" @click="submitIdea('先规划行程，预算稍后再定。')">先规划，预算稍后再定 →</button>
       </div>
       <div class="idea-composer">
         <label class="idea-label sr-only" for="trip-idea">告诉我你的旅行想法</label>
@@ -35,17 +42,17 @@
           :rows="3"
           :maxlength="1500"
           :disabled="intakeLoading || loading"
-          placeholder="这次想怎么玩？比如喜欢博物馆、想吃本地美食，或每天轻松一点…"
+          :placeholder="intakeHistory.length ? '继续告诉我这次旅行的偏好…' : '例如：12 月去杭州玩两天，想逛西湖和博物馆，每天别太赶。'"
           @keydown.enter.exact="handleIdeaKeydown"
         />
         <div class="idea-actions">
-          <span>按 Enter 发送 · Shift + Enter 换行</span>
+          <span class="input-shortcut">Enter 发送 · Shift + Enter 换行</span>
           <button type="button" class="reference-trigger" :aria-expanded="referenceOpen" :disabled="intakeLoading || loading" @click="toggleReferencePanel">
             <span class="reference-trigger-title">＋ 添加攻略</span>
-            <span class="reference-trigger-meta">{{ hasReferenceSources ? `${formData.reference_content.trim().length} 字` : screenshots.length ? '待识别' : '可选' }}</span>
+            <span class="reference-trigger-meta">{{ hasReferenceSources ? `${formData.reference_content.trim().length} 字` : screenshots.length ? '待识别' : '' }}</span>
           </button>
           <a-button class="idea-send" type="primary" :loading="intakeLoading || loading || refsAnalyzing" :disabled="(!pendingPlan && !tripIdea.trim() && !formData.city.trim()) || referenceBusy" @click="startPlanning">
-            {{ intakeLoading ? '正在理解…' : refsAnalyzing ? '正在解析攻略…' : loading ? '正在规划…' : pendingPlan ? '继续上次规划' : '开始规划' }} <span aria-hidden="true">↗</span>
+            {{ intakeLoading ? '正在理解…' : refsAnalyzing ? '正在解析攻略…' : loading ? '正在规划…' : pendingPlan ? '继续上次规划' : intakeHistory.length ? '发送' : '开始规划' }} <span aria-hidden="true">↗</span>
           </a-button>
         </div>
       </div>
@@ -120,35 +127,17 @@
         </div>
       </div>
       <section v-if="!intakeHistory.length" v-reveal class="travel-scenes" aria-label="旅行场景">
-        <span class="scene-label">从一个旅行主题开始，填写后仍可自由修改</span>
-        <div class="scene-grid"><button v-for="scene in travelScenes" :key="scene.title" type="button" :disabled="loading || intakeLoading || referenceBusy || !!pendingPlan" @click="chooseTravelScene(scene)">
-          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path :d="scene.icon" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
-          <strong>{{ scene.title }}</strong><small>{{ scene.caption }}</small><span class="scene-arrow" aria-hidden="true">↗</span>
-        </button></div>
-        <p class="scene-help" role="status">{{ sceneHint || '城市和日期留空时，会补入主题示例；点击主题不会开始生成。' }}</p>
+        <div class="scene-grid">
+          <button v-for="scene in travelScenes" :key="scene.title" type="button" :title="scene.caption" :disabled="loading || intakeLoading || referenceBusy || !!pendingPlan" @click="chooseTravelScene(scene)">
+            {{ scene.title }} <span aria-hidden="true">↗</span>
+          </button>
+        </div>
+        <p v-if="sceneHint" class="scene-help" role="status">{{ sceneHint }}<template v-if="formData.start_date && formData.end_date"> · {{ formData.start_date.format('M月D日') }} — {{ formData.end_date.format('M月D日') }}</template></p>
       </section>
-      <div v-if="intakeHistory.length" class="intake-thread" aria-live="polite">
-        <div v-for="(turn, index) in intakeHistory" :key="index" :class="['intake-bubble', turn.role]">
-          <span class="bubble-author">{{ turn.role === 'user' ? '你' : '旅行 Agent' }}</span>
-          <p>{{ turn.content }}</p>
-        </div>
-        <div v-if="intakeResult" class="intake-summary">
-          <span v-if="intakeResult.city"> {{ intakeResult.city }}</span>
-          <span v-if="intakeResult.start_date"> {{ intakeResult.start_date }}{{ intakeResult.end_date && intakeResult.end_date !== intakeResult.start_date ? ` — ${intakeResult.end_date}` : '' }}</span>
-          <span v-if="intakeResult.travel_days">{{ intakeResult.travel_days }} 天</span>
-          <span v-if="intakeResult.party_size">{{ intakeResult.party_size }} 人</span>
-          <span v-if="intakeResult.room_count">每晚 {{ intakeResult.room_count }} 间</span>
-          <span v-if="intakeResult.budget_mode === 'deferred'">预算稍后再定</span>
-          <span v-else-if="intakeResult.destination_budget != null">目的地内全体预算 ¥{{ intakeResult.destination_budget }}</span>
-          <span v-if="!intakeResult.ready">其余信息可以继续告诉我</span>
-        </div>
-        <button v-if="budgetPending" class="reference-text-button" type="button" :disabled="intakeLoading || loading || referenceBusy" @click="submitIdea('先规划行程，预算稍后再定。')">先规划，预算稍后再定 →</button>
-      </div>
       <div class="advanced-entry">
         <button type="button" class="advanced-toggle" :aria-expanded="detailsOpen" @click="detailsOpen = !detailsOpen">
           <span>{{ detailsOpen ? '收起详细设置' : '详细设置' }}</span><span aria-hidden="true">{{ detailsOpen ? '−' : '+' }}</span>
         </button>
-        <span>日期、交通与住宿，按需填写</span>
       </div>
       <div class="settings-disclosure" :class="{ 'is-open': detailsOpen }" :inert="!detailsOpen" :aria-hidden="!detailsOpen">
         <div class="settings-disclosure-inner">
@@ -188,21 +177,9 @@
       </div>
       <RunSummary v-if="observedRun" :run="observedRun" />
     </div></section>
-    <aside class="trip-brief" aria-label="当前旅行草稿">
-      <div class="brief-topline"><span>这次旅行</span><span class="draft-state">草稿</span></div>
-      <h2>{{ formData.city || '目的地，等你决定' }}</h2>
-      <p>{{ formData.start_date ? formData.start_date.format('MM月DD日') : '出发日期待定' }} <span>—</span> {{ formData.end_date ? formData.end_date.format('MM月DD日') : '返程日期待定' }}</p>
-      <div class="route-sketch" aria-label="每日路线示意，非实际导航">
-        <svg viewBox="0 0 300 140" fill="none" aria-hidden="true"><path d="M0 40H300M0 95H300M70 0V140M190 0V140" stroke="var(--color-border)"/><path d="M0 140 300 0M0 0 300 140" stroke="var(--color-border)" opacity=".45"/><path d="M45 95C45 35 115 38 135 65S225 120 252 43" stroke="var(--color-muted)" stroke-width="2" stroke-dasharray="4 5"/><circle cx="45" cy="95" r="6" fill="var(--color-surface)" stroke="var(--color-text)" stroke-width="2"/><circle cx="135" cy="65" r="6" fill="var(--color-surface)" stroke="var(--color-text)" stroke-width="2"/><circle cx="252" cy="43" r="6" fill="var(--color-text)"/></svg>
-        <span>每日路线示意</span>
-      </div>
-      <dl class="brief-facts"><div><dt>旅行天数</dt><dd>{{ formData.start_date && formData.end_date ? `${formData.travel_days} 天` : '待确定' }}</dd></div><div><dt>交通方式</dt><dd>{{ formData.transportation }}</dd></div><div><dt>参考攻略</dt><dd>{{ referenceSources.length ? `${referenceSources.length} 篇已添加` : '可添加收藏的攻略' }}</dd></div></dl>
-      <div class="brief-preferences"><span v-if="!formData.preferences.length">告诉我你喜欢的旅行节奏</span><span v-for="preference in formData.preferences" :key="preference">{{ preference }}</span></div>
-      <div class="trip-output"><strong>规划完成后，你会得到</strong><p>每日行程与地图路线<br />游览和交通时间 · 费用参考</p></div>
-    </aside>
     </div>
 
-    <TripLibrary ref="library" @loaded="trips => latestTrip = trips[0] || null" />
+    <TripLibrary />
   </div>
 </template>
 
@@ -222,7 +199,6 @@ import { newTripDateError, validTripDate, planningToday } from '@/utils/tripDate
 import ReferenceCards from '@/components/ReferenceCards.vue'
 import TripLibrary from '@/components/TripLibrary.vue'
 import RunSummary from '@/components/RunSummary.vue'
-import type { SavedTripSummary } from '@/types'
 import { analyzeReferences, selectSavedTrip, startCreateRun, readCreateRun, cancelCreateRun, watchRun } from '@/services/trips'
 import type { Dayjs } from 'dayjs'
 import dayjs from 'dayjs'
@@ -233,8 +209,6 @@ dayjs.locale('zh-cn')
 const router = useRouter()
 const AdvancedTripSettings = lazyFeature(() => import('@/components/AdvancedTripSettings.vue'), '详细设置')
 const loading = ref(false)
-const library = ref<InstanceType<typeof TripLibrary> | null>(null)
-const latestTrip = ref<SavedTripSummary | null>(null)
 const pendingPlan = ref<PendingPlan | null>(null)
 const recoveryError = ref('')
 const planningStage = ref('正在规划你的旅程')
@@ -245,9 +219,9 @@ watch(detailsOpen, open => { if (open) detailsMounted.value = true })
 const referenceOpen = ref(false)
 const referenceTab = ref<'paste' | 'link' | 'image'>('paste')
 const travelScenes = [
-  { title: '城市漫游', city: '北京', days: 2, caption: '北京两日 · 人文与美食', idea: '两个人在市区慢游，喜欢历史文化和本地美食。每天最多两个主体景点，不重复安排园内附属点位，保留早午晚三餐、交通和休息。预算稍后再定。', icon: 'M3 21h18M5 21V9h6v12m0-17h7v17M7 12h2m-2 4h2m5-8h2m-2 4h2m-2 4h2' },
-  { title: '亲子时光', city: '上海', days: 2, caption: '上海两日 · 少些奔波', idea: '两个大人和一个六岁孩子的亲子旅行，每天最多两个景点，减少长时间交通，多安排适合孩子的活动和休息，保留三餐。住一间房，预算稍后再定。', icon: 'M4 21v-5a4 4 0 0 1 8 0v5m0 0v-3a3 3 0 0 1 6 0v3M11 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm7 5a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z' },
-  { title: '自然放空', city: '杭州', days: 1, caption: '杭州一日 · 公园与湖畔', idea: '两个人轻松逛公园和湖边，最多两个主体景点，不把停车场和游客中心当成景点，保留三餐、休息和拍照时间。预算稍后再定。', icon: 'm2 20 7-13 5 8 3-5 5 10H2Zm5-9 2 2 2-2M18 3h.01' }
+  { title: '城市漫游', city: '北京', days: 2, caption: '北京两日 · 人文与美食', idea: '两个人在市区慢游，喜欢历史文化和本地美食。每天最多两个主体景点，不重复安排园内附属点位，保留早午晚三餐、交通和休息。预算稍后再定。' },
+  { title: '亲子时光', city: '上海', days: 2, caption: '上海两日 · 少些奔波', idea: '两个大人和一个六岁孩子的亲子旅行，每天最多两个景点，减少长时间交通，多安排适合孩子的活动和休息，保留三餐。住一间房，预算稍后再定。' },
+  { title: '自然放空', city: '杭州', days: 1, caption: '杭州一日 · 公园与湖畔', idea: '两个人轻松逛公园和湖边，最多两个主体景点，不把停车场和游客中心当成景点，保留三餐、休息和拍照时间。预算稍后再定。' }
 ]
 const sceneHint = ref('')
 function chooseTravelScene(scene: typeof travelScenes[number]) {
@@ -261,10 +235,9 @@ function chooseTravelScene(scene: typeof travelScenes[number]) {
     formData.end_date = start.add(scene.days - 1, 'day')
   }
   tripIdea.value = scene.idea
-  sceneHint.value = '主题已填入。请确认城市、日期和人数描述，再点击“开始规划”；已有设置和攻略会保留。'
+  sceneHint.value = `草稿目的地：${formData.city}`
   document.getElementById('trip-idea')?.focus()
 }
-const disabledDate = (current: Dayjs) => current.format('YYYY-MM-DD') < planningToday()
 const tripIdea = ref('')
 const intakeHistory = ref<ChatTurn[]>([])
 const intakeResult = ref<TripIntakeData | null>(null)
@@ -324,9 +297,6 @@ const intakeNeedsBudget = ref(draft.intake_needs_budget === true)
 intakeHistory.value = Array.isArray(draft.intake_history) ? draft.intake_history
   .filter(turn => turn && ['user', 'assistant'].includes(turn.role) && typeof turn.content === 'string')
   .slice(-12).map(turn => ({ role: turn.role, content: turn.content.slice(0, 1500) })) : []
-// Date pickers take Dayjs | undefined; the form keeps null for "not chosen".
-const pickerValue = (value: unknown) => (value ?? undefined) as Dayjs | undefined
-const setDate = (key: 'start_date' | 'end_date', value: unknown) => { formData[key] = value ? dayjs(value as Dayjs) : null }
 const draftDate = (value: unknown): Dayjs | null =>
   validTripDate(value) ? dayjs(value) : null
 

@@ -1,51 +1,93 @@
 <template>
   <section class="schedule" :class="day.schedule?.status" aria-label="当天时间线">
-    <div class="schedule-heading"><span class="schedule-status">{{ statusLabel }}</span><span>{{ day.schedule?.window_start || day.start_time || '09:00' }} — {{ day.schedule?.window_end || day.end_time || '20:00' }}</span></div>
+    <div class="schedule-heading"><span>{{ day.schedule?.window_start || day.start_time || '09:00' }} — {{ day.schedule?.window_end || day.end_time || '20:00' }}</span></div>
     <div v-if="editing" class="time-controls">
       <label>出发时间<input type="time" :value="day.start_time || '09:00'" @input="day.start_time = ($event.target as HTMLInputElement).value" /></label>
       <label>结束时间<input type="time" :value="day.end_time || '20:00'" @input="day.end_time = ($event.target as HTMLInputElement).value" /></label>
       <label>每段缓冲（分钟）<a-input-number :value="day.buffer_minutes ?? undefined" :min="0" :max="60" @update:value="value => day.buffer_minutes = value == null ? null : Number(value)" /></label>
       <p>保存时重新校验；下方为上次保存的时间表。</p>
     </div>
+    <p v-if="availabilityIssue" class="time-explanation">{{ availabilityIssue }}</p>
     <template v-if="day.schedule">
       <details v-if="day.schedule.conflicts.length" class="conflict-details"><summary>{{ day.schedule.conflicts.length }} 项时间冲突 · 查看原因</summary><ul class="conflicts"><li v-for="text in day.schedule.conflicts" :key="text">{{ text }}</li></ul></details>
-      <p v-if="missingSegments.length" class="time-explanation">{{ missingSegments.length }} 段交通耗时未获取，后续到达时间暂时无法计算。可点击页面上方“重新校验时间”重试。</p>
-      <ol class="timeline"><li v-for="(item, i) in day.schedule.items" :key="item.id">
+      <p v-if="missingSegments.length" class="time-explanation">{{ missingSegments.length }} 段交通耗时未获取，相关到达时间暂时无法计算。 <button type="button" class="schedule-action" :disabled="actionsDisabled" @click="emit('recheck')">重新校验时间</button></p>
+      <button v-if="availabilityIssue || day.schedule.conflicts.length" type="button" class="schedule-action" :disabled="actionsDisabled" @click="emit('fix')">查看调整方案 →</button>
+      <ol class="timeline"><li v-for="({ item, segment, photo }, i) in stops" :key="item.id">
         <p v-if="(waitingBefore(day, i) ?? 0) >= 15" class="stop-wait">下一项安排前预留 {{ waitingBefore(day, i) }} 分钟</p>
-        <div class="timeline-stop" :class="{ 'is-selected': selectedId === item.id }"><div class="stop-time" :class="{ 'time-unknown': !item.start_time }"><strong>{{ item.start_time || '时间待核实' }}</strong><span v-if="item.end_time && item.duration_minutes > 0">— {{ item.end_time }}</span></div><span class="stop-dot" :class="item.kind" aria-hidden="true"></span><div class="stop-content"><span class="stop-kind">{{ item.kind === 'hotel' && item.duration_minutes === 0 ? (i === 0 ? '从住宿出发' : '返回住宿') : kindLabel(item.kind) }}<span v-if="item.fixed"> · {{ entryLabel(item.id) }}</span></span><h4><button type="button" :aria-pressed="selectedId === item.id" :aria-label="`在地图查看${item.name}`" @click="emit('select', item.id)">{{ item.name }}<span aria-hidden="true"> ↗</span></button></h4><span v-if="item.duration_minutes > 0" class="stop-duration">建议{{ item.kind === 'meal' ? '用餐' : '停留' }} {{ item.duration_minutes }} 分钟</span><p v-if="visitGateLabel(day, item.id)" class="gate-reference">{{ visitGateLabel(day, item.id) }} · 门址参考</p></div></div>
-        <div v-if="ticketEnabled && !editing && item.kind === 'attraction'" class="ticket-entry"><button type="button" @click="emit('tickets', item.id)">查门票与预约 ↗</button></div>
-        <div v-if="day.schedule.segments[i]" class="transfer">
-          <div class="transfer-line">
-            <span class="transfer-title">{{ modeLabel(day.schedule.segments[i].mode) }}</span>
-            <span>{{ day.schedule.segments[i].status === 'verified' ? `${day.schedule.segments[i].duration_minutes} 分钟` : '耗时未获取' }}</span>
+        <div class="timeline-stop" :class="{ 'is-selected': selectedId === item.id }">
+          <div class="stop-time" :class="{ 'time-unknown': !item.start_time }"><strong>{{ item.start_time || '时间待核实' }}</strong></div>
+          <span class="stop-dot" :class="item.kind" aria-hidden="true"></span>
+          <div class="stop-content">
+            <div class="stop-text">
+            <div class="stop-title">
+              <h4><button type="button" :aria-pressed="selectedId === item.id" :aria-label="`在地图查看${item.name}`" @click="emit('select', item.id)">{{ item.name }}<span aria-hidden="true"> ↗</span></button></h4>
+              <button v-if="ticketEnabled && !editing && item.kind === 'attraction'" type="button" class="stop-ticket" @click="emit('tickets', item.id)">门票与预约</button>
+            </div>
+            <p class="stop-meta">
+              {{ item.kind === 'hotel' && item.duration_minutes === 0 ? (i === 0 ? '从住宿出发' : '返回住宿') : kindLabel(item.kind) }}<template v-if="item.duration_minutes > 0"> {{ item.duration_minutes }} 分钟<template v-if="item.end_time"> · 至 {{ item.end_time }}</template></template><template v-if="item.fixed"> · {{ entryLabel(item.id) }}</template>
+            </p>
+              <p v-if="visitGateLabel(day, item.id)" class="gate-reference">{{ visitGateLabel(day, item.id) }} · 门址参考</p>
+            </div>
+            <PlaceThumbnail v-if="photo" :key="JSON.stringify(photo)" :image="photo.image" :load="() => loadPhoto(photo.name)" />
           </div>
-          <details v-if="hasRide(day.schedule.segments[i]) || day.schedule.segments[i].note || day.schedule.segments[i].distance_meters != null" class="transfer-detail">
-            <summary>路线详情</summary>
-            <p v-if="routeGateLabel(day.schedule.segments[i])" class="gate-reference">{{ routeGateLabel(day.schedule.segments[i]) }}</p>
-            <a v-if="officialGateUrl(day.schedule.segments[i])" :href="officialGateUrl(day.schedule.segments[i])!" target="_blank" rel="noopener noreferrer">官方参观方向 ↗</a>
-            <p>{{ routeTitle(day.schedule.segments[i]) }}<span v-if="day.schedule.segments[i].distance_meters != null"> · {{ distanceText(day.schedule.segments[i].distance_meters!) }}</span><span v-if="day.schedule.segments[i].fare != null"> · ¥{{ day.schedule.segments[i].fare }}</span></p>
-            <ol><li v-for="(leg, legIndex) in day.schedule.segments[i].legs" :key="legIndex" :class="leg.kind">{{ legText(leg) }}</li></ol>
-            <p v-if="day.schedule.segments[i].taxi_cost != null">打车约 ¥{{ day.schedule.segments[i].taxi_cost }}（高德参考价，以实际计价为准）</p>
-            <small v-if="day.schedule.segments[i].note" class="transfer-reason">{{ day.schedule.segments[i].note }}</small>
-          </details>
         </div>
+        <details v-if="segment" class="transfer transfer-detail">
+            <summary>
+              <span class="transfer-label">{{ routeMode(segment) }}{{ segment.status === 'verified' && segment.duration_minutes != null ? ` ${segment.duration_minutes} 分钟` : ' · 耗时待确认' }}</span>
+              <span class="transfer-chevron" aria-hidden="true">›</span>
+            </summary>
+            <div class="transfer-body">
+              <p class="transfer-endpoints">{{ segment.from_name }} → {{ segment.to_name }}</p>
+              <p v-if="routeGateLabel(segment)" class="gate-reference">{{ routeGateLabel(segment) }}</p>
+              <a v-if="officialGateUrl(segment)" :href="officialGateUrl(segment)!" target="_blank" rel="noopener noreferrer">官方参观方向 ↗</a>
+              <p>{{ routeTitle(segment) }}<span v-if="segment.distance_meters != null"> · {{ distanceText(segment.distance_meters) }}</span><span v-if="segment.fare != null"> · ¥{{ segment.fare }}</span></p>
+              <ol v-if="segment.legs?.length"><li v-for="(leg, legIndex) in segment.legs" :key="legIndex">{{ legText(leg) }}</li></ol>
+              <p v-if="segment.taxi_cost != null">打车约 ¥{{ segment.taxi_cost }}（高德参考价，以实际计价为准）</p>
+              <p v-if="segment.note">{{ segment.note }}</p>
+            </div>
+        </details>
       </li></ol>
       <p v-if="!day.schedule.items.length" class="schedule-empty">当天暂无地点安排，可通过旅行助手补充。</p>
-      <p v-if="day.schedule.solver_note" class="time-explanation">{{ day.schedule.solver_note }}</p><details class="schedule-basis"><summary>时间依据与注意事项</summary><p>已知耗时下限 {{ day.schedule.minimum_minutes }} 分钟 / 可用 {{ day.schedule.available_minutes }} 分钟</p><p v-for="text in day.schedule.warnings" :key="text">{{ text }}</p><p v-for="(segment, i) in day.schedule.segments.filter(s => s.checked_at)" :key="i">{{ segment.from_name }} → {{ segment.to_name }} · 查询于 {{ new Date(segment.checked_at!).toLocaleString() }}</p></details>
+      <details class="schedule-basis"><summary>时间依据与注意事项</summary><p v-if="day.schedule.solver_note">{{ day.schedule.solver_note }}</p><p>已知耗时下限 {{ day.schedule.minimum_minutes }} 分钟 / 可用 {{ day.schedule.available_minutes }} 分钟</p><p v-for="text in day.schedule.warnings" :key="text">{{ text }}</p><p v-for="(segment, i) in day.schedule.segments.filter(s => s.checked_at)" :key="i">{{ segment.from_name }} → {{ segment.to_name }} · 查询于 {{ new Date(segment.checked_at!).toLocaleString() }}</p></details>
     </template>
-    <p v-else class="schedule-empty">以下为建议顺序，尚无已校验的时间表。可点击“重新校验时间”。</p>
+    <p v-else class="schedule-empty">以下为建议顺序，时间表待校验。 <button type="button" class="schedule-action" :disabled="actionsDisabled" @click="emit('recheck')">重新校验时间</button></p>
   </section>
 </template>
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { DayPlan } from '@/types'
-import { distanceText, hasRide, legText, routeTitle, modeLabel } from '@/utils/route'
+import type { DayPlan, DaySchedule, RouteSegment } from '@/types'
+import PlaceThumbnail from '@/components/PlaceThumbnail.vue'
+import { distanceText, legText, routeTitle, modeLabel } from '@/utils/route'
 import { waitingBefore } from '@/utils/scheduleWait'
 import { visitGateLabel, routeGateLabel, officialGateUrl } from '@/utils/routingPoints'
-const props = defineProps<{ day: DayPlan; editing: boolean; selectedId?: string; availabilityIssue?: string; ticketEnabled?: boolean }>()
-const emit = defineEmits<{ select: [id: string]; tickets: [id: string] }>()
-const missingSegments = computed(() => props.day.schedule?.segments.filter(segment => segment.status !== 'verified') || [])
-const statusLabel = computed(() => props.availabilityIssue ? '开放时间待调整' : props.day.schedule ? { feasible: '时间可安排', conflict: '存在时间冲突', unverified: '交通耗时缺失' }[props.day.schedule.status] : '时间待校验')
+const props = defineProps<{ day: DayPlan; editing: boolean; selectedId?: string; availabilityIssue?: string; ticketEnabled?: boolean; actionsDisabled?: boolean; loadPhoto: (name: string) => Promise<string | null> }>()
+const emit = defineEmits<{ select: [id: string]; tickets: [id: string]; fix: []; recheck: [] }>()
+const stops = computed(() => {
+  const schedule = props.day.schedule
+  return schedule?.items.map((item, index) => ({ item, segment: schedule.segments[index], photo: stopPhoto(item) })) || []
+})
+function stopPhoto(item: DaySchedule['items'][number]) {
+  if (item.kind === 'attraction') {
+    const place = props.day.attractions.find((place, index) => place.item_id === item.id || item.id === `attraction-${index}`)
+      || props.day.attractions.find(place => place.name === item.name)
+    return place?.name ? { name: place.name, image: place.image_url } : null
+  }
+  if (item.kind === 'meal') {
+    const meal = props.day.meals.find((meal, index) => meal.item_id === item.id || item.id === `meal-${index}` || meal.type === item.id)
+      || props.day.meals.find(meal => (meal.restaurant || meal.name) === item.name)
+    const name = meal?.restaurant || meal?.name
+    return name ? { name, image: meal?.image_url } : null
+  }
+  return null
+}
+const missingSegments = computed(() => props.day.schedule?.segments.filter(segment => segment.status !== 'verified' || segment.duration_minutes == null) || [])
+function routeMode(segment: RouteSegment) {
+  if (segment.mode !== 'transit') return modeLabel(segment.mode)
+  const rides = segment.legs?.filter(leg => leg.kind !== 'walk') || []
+  if (rides.length && rides.every(leg => leg.kind === 'bus')) return '公交'
+  if (rides.length && rides.every(leg => leg.kind === 'subway')) return '地铁'
+  return modeLabel(segment.mode)
+}
 const kindLabel = (kind: string) => ({ attraction: '游览', meal: '用餐', hotel: '住宿' }[kind] || '安排')
 const entryLabel = (id: string) => {
   const place = props.day.attractions.find(place => place.item_id === id)
@@ -53,17 +95,49 @@ const entryLabel = (id: string) => {
 }
 </script>
 <style scoped>
-.ticket-entry { margin: 8px 0 14px 136px; }
-.ticket-entry button { border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-surface); color: var(--travel-accent, #0071e3); padding: 5px 11px; font-size: 12px; cursor: pointer; }
-@media(max-width:640px) { .ticket-entry { margin-left: 102px; } .ticket-entry button { min-height: 44px; } .transfer-detail summary,.schedule-basis summary,.conflict-details>summary { min-height: 44px; display:flex; align-items:center; } }
-.gate-reference { margin: 5px 0 0; font-size: 11px; line-height: 1.6; color: var(--color-muted); }
-.schedule{margin:22px 0;color:var(--color-text);font-size:13px}.schedule-heading{display:flex;justify-content:space-between;gap:12px;color:var(--color-muted);font-size:12px}.schedule-status{padding:4px 9px;background:var(--color-subtle);border-radius:6px}.conflict .schedule-status,.unverified .schedule-status{color:var(--color-warning);background:var(--color-warning-bg)}.time-controls{display:flex;gap:12px;flex-wrap:wrap;margin-top:16px}.time-controls label{display:flex;flex-direction:column;gap:5px}.time-controls input{max-width:140px;border:1px solid var(--color-border);border-radius:6px;padding:6px;background:var(--color-surface);color:var(--color-text)}.time-controls p{width:100%;margin:0;color:var(--color-muted)}.timeline{padding:0;list-style:none;margin:24px 0}.timeline li{position:relative}.timeline-stop{display:grid;grid-template-columns:88px 16px minmax(0,1fr);gap:16px;padding:8px 0 16px;position:relative}.stop-time strong{display:block;font-size:16px;font-weight:500;font-variant-numeric:tabular-nums}.stop-time>span{font-size:10px;color:var(--color-muted);display:block;margin-top:5px}.stop-dot{height:9px;width:9px;margin:6px auto 0;background:var(--color-text);border:2px solid var(--color-surface);box-shadow:0 0 0 1px var(--color-border);border-radius:50%;z-index:1}.timeline li:not(:last-child)::before{content:'';position:absolute;left:111px;top:16px;bottom:-16px;width:1px;background:var(--color-border)}.stop-content h4{font-size:17px;font-weight:500;margin:4px 0 7px;line-height:1.5;overflow-wrap:anywhere}.stop-kind,.stop-duration{font-size:11px;color:var(--color-muted)}.transfer{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 16px 136px;color:var(--color-muted);font-size:11px;min-height:20px;padding:5px 0}.transfer span+span::before{content:'·';margin-right:10px}.schedule-basis{border-top:1px solid var(--color-border);padding-top:14px;color:var(--color-muted);font-size:11px}.schedule-basis summary{cursor:pointer}.schedule-basis p{line-height:1.8;overflow-wrap:anywhere}.conflicts{background:var(--color-warning-bg);color:var(--color-warning);padding:12px 12px 12px 28px;border-radius:8px;line-height:1.8}.schedule-empty{font-size:12px;color:var(--color-muted);line-height:1.8}@media(max-width:640px){.timeline-stop{grid-template-columns:66px 12px minmax(0,1fr);gap:12px}.timeline li:not(:last-child)::before{left:84px}.transfer{margin-left:102px}.stop-content h4{font-size:15px}.stop-time strong{font-size:14px}}
-.time-explanation{color:var(--color-muted);background:var(--color-subtle);padding:12px 14px;border-radius:8px;font-size:12px;line-height:1.8;margin:14px 0}.time-unknown strong{font-size:11px;font-weight:400;color:var(--color-muted);line-height:1.8}.transfer-reason{width:100%;font-size:10px;line-height:1.7}
-.transfer{flex-direction:column;align-items:flex-start;gap:4px}.transfer-line{display:flex;gap:10px;flex-wrap:wrap}.transfer-title{color:var(--color-text);font-weight:500}
-.transfer-detail{width:100%}.transfer-detail summary{cursor:pointer;color:var(--color-text);font-size:11px}.transfer-detail ol{margin:6px 0 4px;padding-left:18px;line-height:1.9;color:var(--color-text)}.transfer-detail li.walk,.transfer-detail li.drive{color:var(--color-muted)}.transfer-detail p{margin:0;font-size:11px}
-.stop-content h4 button{font:inherit;text-align:left;padding:0;border:0;background:none;color:inherit;cursor:pointer;line-height:1.5}.stop-content h4 button span{font-size:12px;color:var(--color-muted);opacity:0;transition:opacity .2s}.stop-content h4 button:hover span,.stop-content h4 button:focus-visible span{opacity:1}.timeline-stop.is-selected .stop-content{background:var(--color-subtle);border-radius:10px;outline:1px solid var(--color-border)}.stop-content{padding:6px 10px;margin:-6px -10px}.stop-dot.meal,.stop-dot.hotel{background:var(--color-surface);box-shadow:0 0 0 1px var(--color-muted)}.transfer{border:1px solid var(--color-border);border-radius:8px;padding:6px 10px;gap:3px;max-width:400px}.transfer-line{gap:8px;font-size:11px}.transfer-detail>summary{font-size:10px;color:var(--color-muted)}.transfer-detail[open]>summary{margin-bottom:8px}.transfer-reason{display:block;margin-top:6px}.conflict-details{margin:10px 0;color:var(--color-warning);font-size:11px}.conflict-details>summary{cursor:pointer}.timeline{margin:20px 0}.timeline-stop{padding-bottom:18px}.stop-content h4{font-size:16px;margin:4px 0}.stop-content h4 button:focus-visible{outline:2px solid var(--color-text);outline-offset:3px;border-radius:3px}
-</style>
-<style scoped>
-.stop-wait{margin:0 0 14px 136px;padding:8px 10px;border-left:2px solid var(--color-border);color:var(--color-muted);font-size:11px;line-height:1.6;background:var(--color-subtle);border-radius:0 7px 7px 0}
-@media(max-width:640px){.stop-wait{margin-left:102px}}
+.schedule { margin: 14px 0; color: var(--color-text); font-size: 13px; }
+.schedule-heading { color: var(--color-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.schedule-action { padding: 3px 0; border: 0; background: transparent; color: var(--travel-accent); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.schedule-action:disabled { color: var(--color-muted); cursor: not-allowed; }
+.time-controls { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
+.time-controls label { display: flex; flex-direction: column; gap: 5px; }
+.time-controls input { max-width: 140px; }
+.time-controls p { width: 100%; margin: 0; color: var(--color-muted); }
+.timeline { margin: 10px 0; padding: 0; list-style: none; }
+.timeline > li { position: relative; }
+.timeline > li:not(:last-child)::before { content: ''; position: absolute; left: 72px; top: 16px; bottom: -16px; width: 1px; background: var(--color-border); }
+.timeline-stop { display: grid; grid-template-columns: 57px 12px minmax(0, 1fr); gap: 10px; padding: 6px 0 7px; }
+.stop-time strong { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.time-unknown strong { color: var(--color-muted); font-size: 11px; font-weight: 400; }
+.stop-dot { width: 9px; height: 9px; margin: 6px auto 0; background: var(--color-text); border: 2px solid var(--color-surface); box-shadow: 0 0 0 1px var(--color-border); border-radius: 50%; z-index: 1; }
+.stop-dot.meal, .stop-dot.hotel { background: var(--color-surface); }
+.stop-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.stop-content { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.stop-text { min-width: 0; }
+.stop-content h4 { min-width: 0; margin: 0; font-size: 15px; font-weight: 600; }
+.stop-content h4 button { padding: 0; border: 0; background: none; color: inherit; cursor: pointer; font: inherit; text-align: left; }
+.stop-content h4 button span { color: var(--color-muted); font-size: 11px; }
+.timeline-stop.is-selected .stop-content { background: var(--color-subtle); outline: 1px solid var(--color-border); border-radius: 6px; }
+.stop-meta, .gate-reference { margin: 2px 0 0; font-size: 11px; line-height: 1.6; color: var(--color-muted); }
+.stop-ticket { padding: 2px 0; border: 0; background: none; color: var(--travel-accent); font: inherit; font-size: 11px; cursor: pointer; }
+.transfer { margin: 0 0 5px 89px; color: var(--color-muted); font-size: 12px; }
+.transfer > summary { display: flex; align-items: center; gap: 7px; min-height: 28px; cursor: pointer; list-style: none; }
+.transfer > summary::-webkit-details-marker { display: none; }
+.transfer-label { color: var(--color-text); }
+.transfer-chevron { display: inline-block; font-size: 16px; line-height: 1; }
+.transfer[open] .transfer-chevron { transform: rotate(90deg); }
+.transfer-body { padding: 8px 10px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); overflow-wrap: anywhere; }
+.transfer-body p { margin: 0 0 3px; }
+.transfer-body ol { margin: 4px 0; padding-inline-start: 18px; line-height: 1.7; }
+.transfer-endpoints { color: var(--color-text); font-weight: 600; }
+.stop-wait { margin: 0 0 3px 89px; color: var(--color-muted); font-size: 11px; }
+.schedule-basis { border-top: 1px solid var(--color-border); padding-top: 9px; color: var(--color-muted); font-size: 11px; overflow-wrap: anywhere; }
+.schedule-basis summary, .conflict-details summary { cursor: pointer; }
+.schedule-empty, .time-explanation { color: var(--color-muted); font-size: 12px; line-height: 1.7; }
+.conflict-details { margin: 8px 0; color: var(--color-warning); font-size: 12px; }
+.conflicts { padding-inline-start: 20px; }
+@media (max-width:640px) {
+  .transfer > summary, .schedule-basis summary, .conflict-details summary { min-height: 44px; }
+  .stop-ticket { min-height: 32px; }
+}
 </style>

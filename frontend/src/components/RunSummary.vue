@@ -1,5 +1,5 @@
 <template>
-  <details v-if="run.metrics?.schema_version === 1" class="run-summary">
+  <details v-if="run.metrics?.schema_version === 1" class="run-summary" :open="expanded || undefined">
     <summary><span>查看处理记录</span><span class="run-summary-time">{{ durationText(run.metrics.processing_seconds) }}</span></summary>
     <div class="run-summary-body">
       <dl>
@@ -21,7 +21,7 @@
 <script setup lang="ts">
 import type { PlanningRun } from '@/types'
 import { durationText, tokensText, phaseRows } from '@/utils/runSummary'
-defineProps<{ run: PlanningRun }>()
+defineProps<{ run: PlanningRun; expanded?: boolean }>()
 </script>
 
 <style scoped>

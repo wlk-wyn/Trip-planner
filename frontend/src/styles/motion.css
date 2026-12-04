@@ -7,8 +7,6 @@
   0%, 100% { opacity: .45; transform: scale(.85); }
   50% { opacity: 1; transform: scale(1); }
 }
-#app .motion-toggle { border: 0; background: transparent; color: var(--color-muted); font-size: 11px; padding: 8px 5px; cursor: pointer; white-space: nowrap; }
-#app .motion-toggle:focus-visible { outline: 2px solid var(--travel-accent); outline-offset: 3px; border-radius: 8px; }
 html[data-motion=on] { scroll-behavior: smooth; }
 /* Keep the disclosure in normal flow: no measured heights or delayed inputs. */
 #app .settings-disclosure { display: grid; grid-template-rows: 0fr; opacity: 0; }
@@ -180,7 +178,6 @@ html[data-motion=off] #app *, html[data-motion=off] #app *::before, html[data-mo
   #app .travel-redesign .motion-on.backward { --day-shift: -28px; }
   #app .travel-redesign .day-progress { left: 18px; right: 18px; }
   #app .header-tools { gap: 10px; }
-  #app .motion-toggle { font-size: 10px; padding-inline: 0; }
 }
 @media print {
   #app *, #app *::before, #app *::after { animation: none !important; transition: none !important; }
