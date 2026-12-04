@@ -12,7 +12,7 @@
       <details v-if="day.schedule.conflicts.length" class="conflict-details"><summary>{{ day.schedule.conflicts.length }} 项时间冲突 · 查看原因</summary><ul class="conflicts"><li v-for="text in day.schedule.conflicts" :key="text">{{ text }}</li></ul></details>
       <p v-if="missingSegments.length" class="time-explanation">{{ missingSegments.length }} 段交通耗时未获取，相关到达时间暂时无法计算。 <button type="button" class="schedule-action" :disabled="actionsDisabled" @click="emit('recheck')">重新校验时间</button></p>
       <button v-if="availabilityIssue || day.schedule.conflicts.length" type="button" class="schedule-action" :disabled="actionsDisabled" @click="emit('fix')">查看调整方案 →</button>
-      <ol class="timeline"><li v-for="({ item, segment, photo }, i) in stops" :key="item.id">
+      <ol class="timeline"><li v-for="({ item, segment, photo, admission }, i) in stops" :key="item.id" :data-stop-kind="item.kind">
         <p v-if="(waitingBefore(day, i) ?? 0) >= 15" class="stop-wait">下一项安排前预留 {{ waitingBefore(day, i) }} 分钟</p>
         <div class="timeline-stop" :class="{ 'is-selected': selectedId === item.id }">
           <div class="stop-time" :class="{ 'time-unknown': !item.start_time }"><strong>{{ item.start_time || '时间待核实' }}</strong></div>
@@ -26,6 +26,9 @@
             <p class="stop-meta">
               {{ item.kind === 'hotel' && item.duration_minutes === 0 ? (i === 0 ? '从住宿出发' : '返回住宿') : kindLabel(item.kind) }}<template v-if="item.duration_minutes > 0"> {{ item.duration_minutes }} 分钟<template v-if="item.end_time"> · 至 {{ item.end_time }}</template></template><template v-if="item.fixed"> · {{ entryLabel(item.id) }}</template>
             </p>
+              <p v-if="ticketEnabled && !editing && admission" class="stop-meta admission-summary">
+                <span>门票 {{ admission.ticket }}</span><span>预约 {{ admission.reservation }}</span>
+              </p>
               <p v-if="visitGateLabel(day, item.id)" class="gate-reference">{{ visitGateLabel(day, item.id) }} · 门址参考</p>
             </div>
             <PlaceThumbnail v-if="photo" :key="JSON.stringify(photo)" :image="photo.image" :load="() => loadPhoto(photo.name)" />
@@ -56,15 +59,20 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { DayPlan, DaySchedule, RouteSegment } from '@/types'
+import type { AdmissionStatus } from '@/types/admission'
+import { admissionLabels } from '@/utils/admissionStatus'
 import PlaceThumbnail from '@/components/PlaceThumbnail.vue'
 import { distanceText, legText, routeTitle, modeLabel } from '@/utils/route'
 import { waitingBefore } from '@/utils/scheduleWait'
 import { visitGateLabel, routeGateLabel, officialGateUrl } from '@/utils/routingPoints'
-const props = defineProps<{ day: DayPlan; editing: boolean; selectedId?: string; availabilityIssue?: string; ticketEnabled?: boolean; actionsDisabled?: boolean; loadPhoto: (name: string) => Promise<string | null> }>()
+const props = defineProps<{ day: DayPlan; editing: boolean; selectedId?: string; availabilityIssue?: string; ticketEnabled?: boolean; actionsDisabled?: boolean; loadPhoto: (name: string) => Promise<string | null>; admissions?: Record<string, AdmissionStatus> }>()
 const emit = defineEmits<{ select: [id: string]; tickets: [id: string]; fix: []; recheck: [] }>()
 const stops = computed(() => {
   const schedule = props.day.schedule
-  return schedule?.items.map((item, index) => ({ item, segment: schedule.segments[index], photo: stopPhoto(item) })) || []
+  return schedule?.items.map((item, index) => ({
+    item, segment: schedule.segments[index], photo: stopPhoto(item),
+    admission: item.kind === 'attraction' ? admissionLabels(props.admissions?.[item.id], props.day.date) : null,
+  })) || []
 })
 function stopPhoto(item: DaySchedule['items'][number]) {
   if (item.kind === 'attraction') {
@@ -119,6 +127,9 @@ const entryLabel = (id: string) => {
 .stop-content h4 button span { color: var(--color-muted); font-size: 11px; }
 .timeline-stop.is-selected .stop-content { background: var(--color-subtle); outline: 1px solid var(--color-border); border-radius: 6px; }
 .stop-meta, .gate-reference { margin: 2px 0 0; font-size: 11px; line-height: 1.6; color: var(--color-muted); }
+.admission-summary { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.stop-dot.meal { background: #a1602a; }
+:global(html[data-theme=dark]) .stop-dot.meal { background: #e4a361; }
 .stop-ticket { padding: 2px 0; border: 0; background: none; color: var(--travel-accent); font: inherit; font-size: 11px; cursor: pointer; }
 .transfer { margin: 0 0 5px 89px; color: var(--color-muted); font-size: 12px; }
 .transfer > summary { display: flex; align-items: center; gap: 7px; min-height: 28px; cursor: pointer; list-style: none; }

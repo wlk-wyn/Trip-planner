@@ -8,6 +8,7 @@
       </form>
       <p v-if="visitDate !== dayDate" class="date-note">仅查询此日期的商品，不更改原行程。</p>
       <div class="ticket-scroll">
+        <OfficialAdmissionPanel :trip-id="tripId" :version="version" :day-date="dayDate" :item-id="itemId" :visit-date="visitDate" />
         <section v-if="officialReference" class="saved-price" aria-label="已保存的官方票价参考"><strong>{{ officialReference.stale ? '历史官网票价参考' : '官网票价参考' }} · ¥{{ officialReference.amount }}/人</strong><p>{{ officialReference.scope }}。原按 {{ visitDate }} 作规划参考，{{ officialReference.checkedOn }} 查询；{{ officialReference.stale ? '记录超过24小时，请复核。' : '' }}非实时商品报价，不代表余票。</p></section>
         <div v-if="loading" class="query-loading" role="status">
           <div class="section-heading"><h3>正在读取票种与价格</h3><span>美团</span></div>
@@ -35,8 +36,7 @@
           <div v-if="offers.length && moreLinks.length" class="more-links"><a v-for="link in moreLinks" :key="link.url" :href="link.url" target="_blank" rel="noopener noreferrer">{{ link.text }} ↗</a></div>
           <details class="full-reply"><summary>查看票种、优惠与平台完整说明 <span aria-hidden="true">＋</span></summary><div><ProviderText :content="result.content" /></div></details>
         </template>
-        <div v-else class="query-empty"><svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M9 13h30v8a4 4 0 0 0 0 8v8H9v-8a4 4 0 0 0 0-8v-8Z"/><path d="M29 14v5m0 5v4m0 5v3"/></svg><h3>为这一天，选好入场方式。</h3><p>选择参观日期，查看门票、套票与讲解服务。</p></div>
-        <details class="ticket-policy"><summary>官方预约与入场须知</summary><OfficialAdmissionPanel :trip-id="tripId" :version="version" :day-date="dayDate" :item-id="itemId" :visit-date="visitDate" /></details>
+        <div v-else class="query-empty"><svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M9 13h30v8a4 4 0 0 0 0 8v8H9v-8a4 4 0 0 0 0-8v-8Z"/><path d="M29 14v5m0 5v4m0 5v3"/></svg><h3>另查平台商品</h3><p>如果需要购票，可选择日期查询票种和价格。平台商品不代表官方入园要求。</p></div>
         <EntryTimingPanel :trip-id="tripId" :version="version" :day-date="dayDate" :item-id="itemId" :visit-date="visitDate" :fixed-time="fixedTime" :entry-window="entryWindow" :disabled="disabled || bookingWorking" @saved="trip => emit('saved', trip)" @working="value => entryWorking = value" />
         <TicketBookingPanel :trip-id="tripId" :version="version" :day-date="dayDate" :item-id="itemId" :visit-date="visitDate" :bookings="bookings || []" :fixed-time="fixedTime" :entry-window="entryWindow" :disabled="disabled || entryWorking" @saved="trip => emit('saved', trip)" @working="value => bookingWorking = value" />
       </div>
@@ -85,7 +85,6 @@ onUnmounted(() => { generation++ })
 watch(() => [props.open, props.tripId, props.version, props.dayDate, props.itemId], () => {
   generation++; loading.value = false; reconnecting.value = false; error.value = ''; result.value = null
   visitDate.value = props.dayDate < today ? today : props.dayDate
-  if (props.open) void search()
 }, { immediate: true })
 watch(visitDate, () => { result.value = null; error.value = '' })
 async function search(retry = false) {

@@ -10,7 +10,7 @@ const source=ts.createSourceFile('OfficialAdmissionPanel.ts',script,ts.ScriptTar
 const loader=source.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='load')
 const code=ts.transpileModule(loader.getText(source),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText
 function harness(read) {
-  const context={props:{tripId:'trip',version:1,dayDate:'2026-10-27',itemId:'item',visitDate:'2026-10-27'},guide:{value:null},loading:{value:false},error:{value:''},generation:0,readAdmissionGuide:read}
+  const context={props:{tripId:'trip',version:1,dayDate:'2026-10-27',itemId:'item',visitDate:'2026-10-27'},guide:{value:null},admission:{value:null},loading:{value:false},error:{value:''},generation:0,readAdmissionGuide:read}
   vm.createContext(context); vm.runInContext(code,context); return context
 }
 const response=(visitDate,guide={status:'reviewed',summary:[]})=>({version:1,item_id:'item',visit_date:visitDate,guide})
@@ -42,4 +42,14 @@ test('wrong identity or failed reads cannot display a stale official guide',asyn
   await h.load();assert.equal(h.guide.value,null);assert.match(h.error.value,/日期已变化/)
   h.readAdmissionGuide=async()=>{throw new Error('读取服务不可用')}
   await h.load();assert.equal(h.guide.value,null);assert.equal(h.loading.value,false);assert.equal(h.error.value,'读取服务不可用')
+})
+
+test('a different date or older API result cannot retain a free badge',async()=>{
+  const h=harness(async()=>({...response('2026-10-27'),admission:{visit_date:'2026-10-27',ticket:'free'}}))
+  await h.load(); assert.equal(h.admission.value.ticket,'free')
+  h.props.visitDate='2026-10-28'
+  h.readAdmissionGuide=async()=>({...response('2026-10-28'),admission:{visit_date:'2026-10-27',ticket:'free'}})
+  await h.load(); assert.equal(h.admission.value,null)
+  h.readAdmissionGuide=async()=>response('2026-10-28',null)
+  await h.load(); assert.equal(h.admission.value,null)
 })
