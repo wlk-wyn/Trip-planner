@@ -3,9 +3,12 @@ import { TripServiceError } from '@/utils/serviceError'
 import { httpFailure } from '@/utils/httpResponse'
 import type { ChatTurn, TripFormData, TripPlan, TripPlanResponse, TripChatResponse, TripIntakeResponse } from '@/types'
 
-// Same-origin by default: local Vite proxies /api and production can use a
-// reverse proxy. An explicit remote API origin remains configurable.
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
+// The public Pages site serves static assets; its API runs separately on Render.
+// Other hosts, including local Vite and reverse-proxied deployments, keep same-origin requests.
+const pagesApiOrigin = typeof window !== 'undefined' && window.location.hostname === 'trip-planner-5us.pages.dev'
+  ? 'https://trip-planner-backend-lhok.onrender.com'
+  : ''
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL?.trim() || pagesApiOrigin).replace(/\/$/, '')
 
 export const apiUrl = (path: string): string => `${API_BASE_URL}/${path.replace(/^\//, '')}`
 
