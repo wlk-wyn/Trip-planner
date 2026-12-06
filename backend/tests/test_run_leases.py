@@ -104,6 +104,67 @@ class LeaseTests(IsolatedAsyncioTestCase):
         self.assertEqual(jobs.read_run(self.repo, OWNER, id)['status'], 'succeeded')
         self.assertEqual(len(self.repo.list(OWNER)), 1)
 
+    async def test_first_day_is_readable_before_routes_finish(self):
+        from app.services.schedule_validator import validate_schedule
+        run_id = self.queue()
+        started, release_routes = asyncio.Event(), asyncio.Event()
+        async def provider(*args):
+            started.set()
+            await release_routes.wait()
+            return {'duration_minutes': 12, 'distance_meters': 800}
+        async def generate(request, _, progress):
+            plan = TripPlan(**PLAN)
+            next_stop = plan.days[0].attractions[0].model_copy(deep=True)
+            next_stop.item_id = 'second-test-stop'
+            next_stop.name = '第二站'
+            next_stop.location.longitude += .01
+            plan.days[0].attractions.append(next_stop)
+            await validate_schedule(plan, request, provider=provider, progress=progress)
+            return plan
+        with patch.object(jobs, '_generate', new=generate):
+            task = asyncio.create_task(jobs.execute(self.repo, OWNER, run_id))
+            try:
+                await asyncio.wait_for(started.wait(), 4)
+                pending = jobs.read_run(self.repo, OWNER, run_id)
+                self.assertEqual(pending['status'], 'running')
+                self.assertIsNone(pending['result'])
+                self.assertEqual(pending['route_preview']['date'], REQUEST.start_date)
+                self.assertTrue(pending['route_preview']['stops'])
+                self.assertTrue(all(value is None for value in pending['route_preview']['travel_minutes']))
+            finally:
+                release_routes.set()
+                await task
+        final = jobs.read_run(self.repo, OWNER, run_id)
+        self.assertEqual(final['status'], 'succeeded')
+        self.assertIn(12, final['route_preview']['travel_minutes'])
+
+    async def test_chat_proposal_requires_confirmation_and_guards_version(self):
+        from app.services.trip_repository import VersionConflict
+        trip = self.repo.create(OWNER, REQUEST.model_dump(), PLAN)
+        candidate = TripPlan(**PLAN)
+        candidate.days[0].attractions[0].visit_duration += 10
+        agent = SimpleNamespace(run=AsyncMock(return_value=(candidate, '调整停留时间', True, [])))
+        ids = []
+        with patch('app.agents.travel_agent.get_travel_agent', return_value=agent):
+            for _ in range(2):
+                run_id = str(uuid4())
+                body = dict(kind='chat', message='调整停留', base_version=1, request_id=run_id, preview_changes=True)
+                jobs.start_run(self.repo, OWNER, trip['id'], body, schedule=False)
+                await jobs.execute(self.repo, OWNER, run_id)
+                self.assertEqual(jobs.read_run(self.repo, OWNER, run_id)['result']['proposal']['run_id'], run_id)
+                ids.append(run_id)
+        self.assertEqual(self.repo.read(OWNER, trip['id']), trip)
+        def apply(run_id, owner=OWNER):
+            return self.repo.commit(owner, trip['id'], None, None, 'chat', proposal_id=run_id)
+        with self.assertRaises(KeyError):
+            apply(ids[0], 'someone-else')
+        self.assertEqual(apply(ids[0])['version'], 2)
+        self.assertEqual(len(apply(ids[0])['chat']), 2)
+        with self.assertRaises(VersionConflict):
+            apply(ids[1])
+        self.assertFalse(jobs.read_run(self.repo, OWNER, ids[1])['result']['proposal']['applied'])
+        self.assertEqual(len(self.repo.versions(OWNER, trip['id'])), 2)
+
     async def test_remote_cancellation_is_seen_by_heartbeat_and_does_not_save(self):
         id = self.queue(); entered = asyncio.Event()
         async def generate(*args):

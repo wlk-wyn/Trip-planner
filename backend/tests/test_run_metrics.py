@@ -23,6 +23,21 @@ def model(tokens=None, error=None):
 
 
 class UsageTests(IsolatedAsyncioTestCase):
+    async def test_complete_first_day_is_reported_before_later_days_arrive(self):
+        from langchain_core.messages import AIMessageChunk
+        report = AsyncMock()
+        day = {'date': '2026-12-10', 'attractions': [{'poi_id': 'verified-a'}]}
+        async def stream(_):
+            yield AIMessageChunk(content='{"plan":{"days":[{"date":"2026-12-10","attractions":[')
+            yield AIMessageChunk(content='{"poi_id":"verified-a"}')
+            report.assert_not_awaited()
+            yield AIMessageChunk(content=']}')
+            report.assert_awaited_once_with(day)
+            yield AIMessageChunk(content=',{"date":"2026-12-11"}]}}')
+        reply = await call_model(SimpleNamespace(astream=stream), [], AsyncMock(), first_day=report)
+        self.assertEqual(len(json.loads(reply.content)['plan']['days']), 2)
+        report.assert_awaited_once()
+
     async def test_ticket_price_supplement_is_included_in_model_usage(self):
         from app.services.place_facts import estimate_ticket_prices
         plan=TripPlan.model_validate(PLAN)

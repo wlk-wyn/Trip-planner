@@ -4,6 +4,7 @@ Langfuse is enabled only when LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are se
 the `langfuse` package is installed; otherwise tracing is a no-op.
 """
 import os
+import json
 import re
 import time
 import math
@@ -127,7 +128,7 @@ def _log_usage(message, started: float, *, failed=False) -> None:
     print(f"   ⏱️ 模型调用 {time.monotonic() - started:.1f}s，输入 {prompt if prompt is not None else '未知'}{cache}，输出 {completion if completion is not None else '未知'}", flush=True)
 
 
-async def call_model(model, messages, progress=None):
+async def call_model(model, messages, progress=None, *, first_day=None):
     """Invoke the model; when progress is given, stream and report each itinerary day as it is written."""
     started = time.monotonic()
     totals = _usage.get()
@@ -136,7 +137,7 @@ async def call_model(model, messages, progress=None):
         totals['_models'].append(started)
     response = None
     try:
-        response = await _invoke_model(model, messages, progress)
+        response = await _invoke_model(model, messages, progress, first_day)
         return response
     finally:
         if totals is not None:
@@ -144,7 +145,7 @@ async def call_model(model, messages, progress=None):
         _log_usage(response, started, failed=response is None)
 
 
-async def _invoke_model(model, messages, progress=None):
+async def _invoke_model(model, messages, progress=None, first_day=None):
     if progress is None or not hasattr(model, "astream"):
         response = await model.ainvoke(messages)
         return response
@@ -153,6 +154,17 @@ async def _invoke_model(model, messages, progress=None):
     async for chunk in model.astream(messages):
         full = chunk if full is None else full + chunk
         content = full.content if isinstance(full.content, str) else ""
+        if first_day and isinstance(chunk.content, str) and '}' in chunk.content:
+            start = re.search(r'"days"\s*:\s*\[\s*', content)
+            if start:
+                try:
+                    day, _ = json.JSONDecoder().raw_decode(content, start.end())
+                except ValueError:
+                    pass  # The first day's JSON is still arriving.
+                else:
+                    if isinstance(day, dict):
+                        await first_day(day)
+                    first_day = None
         days = len(re.findall(r'"date"\s*:', content))
         if days > days_seen:
             days_seen = days

@@ -14,6 +14,7 @@
         <small v-if="item.role === 'assistant' && item.changed" class="updated">行程已更新</small>
       </div>
       <p v-if="loading" class="thinking"><span></span>正在判断需求并核实地点…</p>
+      <slot />
     </div>
     <div v-if="!messages.length" class="prompts">
       <button v-for="prompt in prompts" :key="prompt" type="button" :disabled="disabled" @click="emit('send', prompt)">{{ prompt }}</button>

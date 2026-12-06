@@ -2,7 +2,7 @@
   <a-modal :open="open" :footer="null" :width="760" :closable="!panelWorking" :mask-closable="!panelWorking" :keyboard="!panelWorking" wrap-class-name="ticket-modal-wrap" :style="{ top: '32px' }" @cancel="emit('close')">
     <template #title><div class="ticket-heading"><span>门票与预约</span><h2>{{ name }}</h2></div></template>
     <div class="ticket-query">
-      <form class="query-bar" @submit.prevent="search(true)">
+      <form class="query-bar" @submit.prevent="search(!!result || !!error)">
         <label for="ticket-visit-date"><span>参观日期</span><input id="ticket-visit-date" v-model="visitDate" type="date" :min="today" :disabled="loading || panelWorking" required /></label>
         <button class="query-button" type="submit" :disabled="loading || panelWorking || !visitDate || visitDate < today">{{ loading ? '正在查询价格…' : result ? '更新价格' : '查询票种与价格' }}<span v-if="!loading" aria-hidden="true">↻</span></button>
       </form>
@@ -10,14 +10,15 @@
       <div class="ticket-scroll">
         <OfficialAdmissionPanel :trip-id="tripId" :version="version" :day-date="dayDate" :item-id="itemId" :visit-date="visitDate" />
         <section v-if="officialReference" class="saved-price" aria-label="已保存的官方票价参考"><strong>{{ officialReference.stale ? '历史官网票价参考' : '官网票价参考' }} · ¥{{ officialReference.amount }}/人</strong><p>{{ officialReference.scope }}。原按 {{ visitDate }} 作规划参考，{{ officialReference.checkedOn }} 查询；{{ officialReference.stale ? '记录超过24小时，请复核。' : '' }}非实时商品报价，不代表余票。</p></section>
-        <div v-if="loading" class="query-loading" role="status">
+        <p v-if="loading && result" role="status">正在更新价格，当前显示上次查询的商品。</p>
+        <div v-if="loading && !result" class="query-loading" role="status">
           <div class="section-heading"><h3>正在读取票种与价格</h3><span>美团</span></div>
           <div v-for="i in 2" :key="i" class="offer-skeleton" aria-hidden="true"><span></span><span></span><span></span></div>
           <p v-if="reconnecting">连接暂时中断，正在恢复已发起的查询。可以关闭窗口稍后查看。</p>
           <p v-else>后台查询中 · 已等待 {{ elapsed }} 秒。官方须知可先阅读；关闭窗口不会重复发起查询。</p>
         </div>
-        <div v-else-if="error" role="alert" class="query-error"><strong>暂时无法显示查询结果</strong><p>{{ error }}</p><button type="button" @click="search(true)">再试一次 ↗</button></div>
-        <template v-else-if="result">
+        <div v-if="error" role="alert" class="query-error"><strong>{{ result ? '更新失败，保留上次报价' : '暂时无法显示查询结果' }}</strong><p>{{ error }}</p><button type="button" @click="search(true)">再试一次 ↗</button></div>
+        <template v-if="result">
           <div v-if="availabilityNotes.length" class="query-error" role="note"><strong>日期与可订限制</strong><p v-for="(note, index) in availabilityNotes" :key="index"><ProviderText :content="note" /></p></div>
           <div class="section-heading"><h3>{{ offers.length ? '门票与套餐' : referencePrices.length ? '门票价格参考' : '平台入口' }}<span v-if="offers.length" class="offer-count">{{ offers.length }}</span></h3><span>美团 · {{ result.cached ? '最近查询' : '更新于' }} {{ queryTime }}</span></div>
           <div v-if="!offers.length && referencePrices.length" class="reference-prices" aria-label="平台票价参考">
@@ -36,7 +37,7 @@
           <div v-if="offers.length && moreLinks.length" class="more-links"><a v-for="link in moreLinks" :key="link.url" :href="link.url" target="_blank" rel="noopener noreferrer">{{ link.text }} ↗</a></div>
           <details class="full-reply"><summary>查看票种、优惠与平台完整说明 <span aria-hidden="true">＋</span></summary><div><ProviderText :content="result.content" /></div></details>
         </template>
-        <div v-else class="query-empty"><svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M9 13h30v8a4 4 0 0 0 0 8v8H9v-8a4 4 0 0 0 0-8v-8Z"/><path d="M29 14v5m0 5v4m0 5v3"/></svg><h3>另查平台商品</h3><p>如果需要购票，可选择日期查询票种和价格。平台商品不代表官方入园要求。</p></div>
+        <div v-if="!result && !loading && !error" class="query-empty"><svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M9 13h30v8a4 4 0 0 0 0 8v8H9v-8a4 4 0 0 0 0-8v-8Z"/><path d="M29 14v5m0 5v4m0 5v3"/></svg><h3>另查平台商品</h3><p>如果需要购票，可选择日期查询票种和价格。平台商品不代表官方入园要求。</p></div>
         <EntryTimingPanel :trip-id="tripId" :version="version" :day-date="dayDate" :item-id="itemId" :visit-date="visitDate" :fixed-time="fixedTime" :entry-window="entryWindow" :disabled="disabled || bookingWorking" @saved="trip => emit('saved', trip)" @working="value => entryWorking = value" />
         <TicketBookingPanel :trip-id="tripId" :version="version" :day-date="dayDate" :item-id="itemId" :visit-date="visitDate" :bookings="bookings || []" :fixed-time="fixedTime" :entry-window="entryWindow" :disabled="disabled || entryWorking" @saved="trip => emit('saved', trip)" @working="value => bookingWorking = value" />
       </div>
@@ -48,6 +49,7 @@
 import { computed, ref, watch, onUnmounted } from 'vue'
 import { queryTickets, readTicketQuery, type TicketQueryResult } from '@/services/trips'
 import { awaitTicketQuery } from '@/utils/ticketQuery'
+import { lastQuote, rememberQuote } from '@/utils/ticketSnapshots'
 import { officialTicketReference } from '@/utils/factDescription'
 import { providerTokens, ticketOffers, ticketPriceReferences, ticketAvailabilityNotes } from '@/utils/providerContent'
 import ProviderText from './ProviderText.vue'
@@ -82,23 +84,42 @@ const moreLinks = computed(() => {
 const queryTime = computed(() => result.value ? new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(result.value.queried_at)) : '')
 let generation = 0
 onUnmounted(() => { generation++ })
-watch(() => [props.open, props.tripId, props.version, props.dayDate, props.itemId], () => {
-  generation++; loading.value = false; reconnecting.value = false; error.value = ''; result.value = null
+watch(() => [props.open, props.tripId, props.dayDate, props.itemId], () => {
   visitDate.value = props.dayDate < today ? today : props.dayDate
 }, { immediate: true })
-watch(visitDate, () => { result.value = null; error.value = '' })
-async function search(retry = false) {
+const snapshotKey = computed(() => JSON.stringify([props.tripId, props.dayDate, props.itemId, props.name, visitDate.value]))
+watch(() => [props.open, props.version, snapshotKey.value], async () => {
+  const current = ++generation
+  loading.value = false
+  reconnecting.value = false
+  error.value = ''
+  result.value = props.open ? lastQuote(snapshotKey.value) : null
+  if (!props.open || !props.itemId || !visitDate.value || visitDate.value < today) return
+  // Read only. Opening a place or switching dates never starts a supplier request.
+  try {
+    const state = await readTicketQuery(props.tripId, props.version, props.dayDate, props.itemId, visitDate.value)
+    if (current !== generation) return
+    if (state.status === 'pending') await search(false, true)
+    else if (state.content && state.queried_at) showQuote(state as TicketQueryResult)
+  } catch { /* The explicit query button can retry, even when the service is offline. */ }
+}, { immediate: true })
+function showQuote(quote: TicketQueryResult) {
+  if (quote.version !== props.version || quote.item_id !== props.itemId || quote.visit_date !== visitDate.value) return
+  result.value = quote
+  rememberQuote(snapshotKey.value, quote)
+}
+async function search(retry = false, resume = false) {
   if (loading.value || panelWorking.value || !props.open || !props.tripId || !props.itemId || !visitDate.value || visitDate.value < today) return
   const request = ++generation
-  loading.value = true; reconnecting.value = false; elapsed.value = 0; error.value = ''; result.value = null
+  loading.value = true; reconnecting.value = false; elapsed.value = 0; error.value = ''
   try {
     const args = [props.tripId, props.version, props.dayDate, props.itemId, visitDate.value] as const
-    const response = await awaitTicketQuery(() => queryTickets(...args, retry), () => readTicketQuery(...args),
+    const response = await awaitTicketQuery(() => resume ? readTicketQuery(...args) : queryTickets(...args, retry), () => readTicketQuery(...args),
       () => request === generation && props.open, seconds => { elapsed.value = seconds }, undefined,
       recovering => { reconnecting.value = recovering })
     if (!response || request !== generation) return
     if (response.version !== props.version || response.item_id !== props.itemId || response.visit_date !== visitDate.value) throw new Error('行程或查询日期已变化，请重新查询')
-    result.value = response
+    showQuote(response)
   } catch (e: any) { if (request === generation) error.value = e.message || '查询失败，请稍后重试' }
   finally { if (request === generation) loading.value = false }
 }

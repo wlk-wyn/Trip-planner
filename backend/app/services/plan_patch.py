@@ -8,8 +8,11 @@ from .place_facts import apply_provider_facts
 def apply_patch(current: TripPlan, patch: PlanPatch, evidence: dict, scope=None):
     plan = current.model_copy(deep=True)
     affected = set()
+    reorder_dates = set()
     keys = {"attraction": "attractions_info", "meal": "restaurants_info", "hotel": "hotels_info"}
     for op in patch.operations:
+        if op.action != 'update_visit':
+            reorder_dates.update((op.date, op.target_date))
         index = next((i for i, d in enumerate(plan.days) if d.date == op.date), None)
         if index is None or (scope is not None and index not in scope):
             raise ValueError("修改超出指定日期范围")
@@ -88,8 +91,9 @@ def apply_patch(current: TripPlan, patch: PlanPatch, evidence: dict, scope=None)
             raise ValueError("每天至少保留一个景点")
         day.description = " → ".join(p.name for p in day.attractions)
         day.schedule = None
-        day.visit_order = []
-        day.planned_start_times = {}
+        if day.date in reorder_dates:
+            day.visit_order = []
+            day.planned_start_times = {}
     return plan, affected
 
 

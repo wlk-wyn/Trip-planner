@@ -11,6 +11,166 @@ from test_travel_agent import REQUEST,FakeModel,make_agent
 
 
 class SavedPlacesTests(unittest.IsolatedAsyncioTestCase):
+    async def test_named_directions_follow_outbound_and_return_itinerary(self):
+        from app.models.schemas import Hotel, Location
+        plan = sample(2)
+        day = plan.days[0]
+        day.hotel = Hotel(name='湖边客栈', location=Location(longitude=120.1, latitude=30.2))
+        day.attractions[-1].name = '雷峰塔景区'
+        await validate_schedule(plan, REQUEST, AsyncMock(return_value={'duration_minutes': 8}))
+        agent = TravelAgent.__new__(TravelAgent)
+        before = plan.model_dump()
+        with usage_scope() as usage:
+            result, answer, changed, actions = await agent.run(REQUEST, plan, '请问第一天，从酒店到雷峰塔怎么走？')
+            self.assertIn('依次途经西湖博物馆', answer)
+            self.assertIn('交通合计约 16 分钟，不含中途停留', answer)
+            self.assertIn('西湖博物馆 → 雷峰塔景区', answer)
+            _, back, _, _ = await agent.run(REQUEST, plan, '从雷峰塔到住处怎么走')
+            self.assertIn('雷峰塔景区 → 湖边客栈', back)
+            self.assertNotIn('西湖博物馆', back)
+            self.assertEqual((changed, actions, usage['calls']), (False, [], 0))
+        self.assertEqual(result.model_dump(), before)
+
+    async def test_named_directions_clarify_ambiguous_places_and_days(self):
+        from app.services.current_itinerary import saved_directions_answer
+        plan = sample(3)
+        day = plan.days[0]
+        day.attractions[1].name = '湖畔餐厅（东店）'
+        day.attractions[2].name = '湖畔餐厅（西店）'
+        def ask(text):
+            return saved_directions_answer(plan, text, REQUEST, [])
+        self.assertIn('湖畔餐厅（东店）、湖畔餐厅（西店）', ask('从西湖博物馆到湖畔餐厅怎么走'))
+        plan.days.append(day.model_copy(deep=True, update={'day_index': 1}))
+        self.assertIn('第 1 天、第 2 天', ask('从西湖博物馆到湖畔餐厅（西店）怎么走'))
+        self.assertIn('重新校验', ask('第二天从西湖博物馆到湖畔餐厅（西店）怎么走'))
+        self.assertIn('没有按这个方向', ask('第一天从湖畔餐厅（东店）到西湖博物馆怎么走'))
+        for text in ('从西湖博物馆到机场怎么走', '从西湖博物馆到湖畔餐厅怎么走，帮我改成打车',
+                     '从西湖博物馆到湖畔餐厅现在怎么走最快'):
+            self.assertIsNone(ask(text), text)
+
+    async def test_named_route_never_totals_unknown_or_obsolete_legs(self):
+        from app.services.current_itinerary import saved_directions_answer
+        plan = sample(3)
+        await validate_schedule(plan, REQUEST, AsyncMock(side_effect=[{'duration_minutes': 8}, RuntimeError('offline')]))
+        question = '从西湖博物馆到景点2怎么走'
+        answer = saved_directions_answer(plan, question, REQUEST, [])
+        self.assertIn('1 段交通耗时待核实', answer)
+        self.assertIn('预计 8 分钟', answer)
+        self.assertNotIn('交通合计', answer)
+        plan.days[0].attractions[1].name = '新地点'
+        self.assertIn('重新校验', saved_directions_answer(plan, question, REQUEST, []))
+
+    async def test_followup_describes_saved_longest_segment_without_new_tools(self):
+        plan = sample(3)
+        await validate_schedule(plan, REQUEST, AsyncMock(side_effect=[
+            {'duration_minutes': 5, 'distance_meters': 300},
+            {'duration_minutes': 18, 'legs': [
+                {'kind': 'walk', 'duration_minutes': 3, 'distance_meters': 200},
+                {'kind': 'subway', 'line': '2号线', 'from_stop': '甲站', 'to_stop': '乙站', 'stops': 4}]}]))
+        agent = TravelAgent.__new__(TravelAgent)
+        question = '第1天路上要多久？'
+        with usage_scope() as usage:
+            _, summary, _, _ = await agent.run(REQUEST, plan, question)
+            history = [{'role': 'user', 'content': question}, {'role': 'assistant', 'content': summary}]
+            _, answer, changed, actions = await agent.run(REQUEST, plan, '这段怎么走？', history)
+            self.assertIn('1. 步行，200 米，约 3 分钟', answer)
+            self.assertIn('2. 2号线，甲站上车，4 站，乙站下车', answer)
+            self.assertEqual((changed, actions, usage['calls']), (False, [], 0))
+            _, explicit, _, _ = await agent.run(REQUEST, plan, '第一天第二段怎么换乘')
+            self.assertEqual(explicit, answer)
+            _, no_legs, _, _ = await agent.run(REQUEST, plan, '第一天第一段怎么走')
+            self.assertIn('暂无分段指引', no_legs)
+        plan.days[0].attractions.reverse()
+        _, reply, _, _ = await agent.run(REQUEST, plan, '这段怎么走？', history)
+        self.assertIn('你想看哪一段', reply)
+
+    def test_directions_do_not_capture_changes_or_live_navigation(self):
+        from app.services.current_itinerary import saved_directions_answer
+        plan = sample(2)
+        for query in ('这段怎么走更快，帮我换条路', '第1天第1段怎么走，现在堵吗', '推荐一家沿途餐厅'):
+            self.assertIsNone(saved_directions_answer(plan, query, REQUEST, []))
+        self.assertIn('你想看哪一段', saved_directions_answer(plan, '这段怎么走', REQUEST, []))
+        self.assertIn('共 1 天', saved_directions_answer(plan, '第2天第1段怎么走', REQUEST, []))
+
+    async def test_route_question_uses_selected_day_and_no_model_or_tools(self):
+        plan = sample(3)
+        await validate_schedule(plan, REQUEST, AsyncMock(side_effect=[
+            {'duration_minutes': 8, 'distance_meters': 500}, {'duration_minutes': 23, 'distance_meters': 1500}]))
+        day = plan.days[0]
+        plan.days.insert(0, day.model_copy(deep=True, update={'schedule': None}))
+        day.day_index = 1
+        before = plan.model_dump()
+        agent = TravelAgent.__new__(TravelAgent)
+        with usage_scope() as usage:
+            result, reply, changed, actions = await agent.run(REQUEST, plan, '第二天路上要花多久，哪一段最久？')
+        self.assertEqual(result.model_dump(), before)
+        self.assertEqual((changed, actions, usage['calls']), (False, [], 0))
+        self.assertIn('共 31 分钟', reply)
+        self.assertIn(f'{day.schedule.items[1].name} → {day.schedule.items[2].name}，约 23 分钟', reply)
+
+    async def test_incomplete_route_totals_stale_order_and_questions_outside_lookup(self):
+        from app.services.current_itinerary import saved_route_answer
+        plan = sample(3)
+        await validate_schedule(plan, REQUEST, AsyncMock(side_effect=[
+            {'duration_minutes': 9, 'distance_meters': 500}, RuntimeError('offline')]))
+        reply = saved_route_answer(plan, 'Day 1 路上要多久？', REQUEST)
+        self.assertIn('合计 9 分钟，另有 1 段待核实', reply)
+        self.assertIn('已查询路段中最久', reply)
+        plan.days[0].attractions.reverse()
+        self.assertIn('重新校验', saved_route_answer(plan, '第1天路上要多久', REQUEST))
+        self.assertIn('共 1 天', saved_route_answer(plan, '第3天路上要多久', REQUEST))
+        for text in ('第1天路上要多久，帮我换家酒店', '第一天实时交通要多久', '第一天哪段路最长', '第1天去机场要多久'):
+            self.assertIsNone(saved_route_answer(plan, text, REQUEST), text)
+
+    async def test_easier_day_uses_real_route_evidence_and_preserves_order(self):
+        plan = sample(2)
+        day = plan.days[0]
+        first, second = day.attractions
+        day.visit_order = [second.item_id, first.item_id]
+        day.planned_start_times = {second.item_id: '09:30'}
+        day.transportation = '步行'
+        route = AsyncMock(return_value={'mode': 'walking', 'duration_minutes': 18, 'distance_meters': 900})
+        await validate_schedule(plan, REQUEST, provider=route)
+        operation = {'action': 'update_visit', 'date': day.date, 'item_id': first.item_id, 'visit_duration': 60}
+        response = AIMessage(content=json.dumps({'changed': True, 'reply': '能少走100分钟', 'patch': {'operations': [operation]}}))
+        class InspectModel(FakeModel):
+            async def ainvoke(self, messages):
+                goal = next(m.content for m in messages if '当前行程及访问标识：' in m.content)
+                self.context = json.loads(goal.split('当前行程及访问标识：')[1].split('\n用户最新要求：')[0])
+                return await super().ainvoke(messages)
+        model = InspectModel([response])
+        agent = make_agent(model)
+        async def check(working, request, progress):
+            return await validate_schedule(working, request, provider=route)
+        agent._check_schedule = check
+        revised, reply, changed, _ = await agent.run(REQUEST, plan, '第1天轻松一点')
+        evidence = model.context['days'][0]['pace_reference']
+        self.assertEqual(evidence['walking_minutes'], 18)
+        self.assertEqual(evidence['longest_legs'][0]['from'], second.name)
+        self.assertTrue(changed)
+        self.assertEqual(revised.days[0].visit_order, day.visit_order)
+        self.assertEqual(revised.days[0].planned_start_times, day.planned_start_times)
+        self.assertIn('路段步行时间相同', reply)
+        self.assertNotIn('100分钟', reply)
+
+    async def test_easier_day_rejects_cutting_meals_and_preserves_unknown_walking(self):
+        from app.models.schemas import Meal
+        from app.services.current_itinerary import pace_change_note, check_pace_change
+        plan = sample()
+        plan.days[0].meals.append(Meal(type='lunch', name='午餐地点'))
+        proposed = plan.model_copy(deep=True)
+        proposed.days[0].meals.clear()
+        with self.assertRaisesRegex(ValueError, '正餐'):
+            check_pace_change(plan.days[0], proposed.days[0], REQUEST)
+        proposed.days[0].buffer_minutes = 0
+        with self.assertRaisesRegex(ValueError, '缓冲'):
+            check_pace_change(plan.days[0], proposed.days[0], REQUEST)
+        self.assertIn('步行变化待核实', pace_change_note(plan, proposed, REQUEST))
+        result, reply, changed, _ = await TravelAgent.__new__(TravelAgent).run(REQUEST, plan, '第九天轻松一点')
+        self.assertIs(result, plan)
+        self.assertFalse(changed)
+        self.assertIn('共 1 天', reply)
+
     async def test_saved_attraction_clocks_are_not_the_hotel_departure_window(self):
         from app.models.schemas import Hotel
         plan=sample(1);day=plan.days[0]

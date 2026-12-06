@@ -409,11 +409,12 @@ export interface PlanningRun {
   stage: string
   queries: number
   elapsed_seconds: number
+  route_preview?: { date: string; stops: string[]; ready_at: string; travel_minutes?: (number | null)[] } | null
   metrics?: RunMetrics | null
   error: string
   created_at: string
   updated_at: string
-  result: (SavedTrip & { reply?: string; changed?: boolean; actions?: string[]; optimization?: { status: string; note: string; queries: number } }) | null
+  result: (SavedTrip & { proposal?: { run_id: string; prompt: string; applied: boolean; pace_note?: string }; reply?: string; changed?: boolean; actions?: string[]; optimization?: { status: string; note: string; queries: number } }) | null
 }
 
 export interface WeatherCandidate {

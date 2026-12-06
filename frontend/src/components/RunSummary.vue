@@ -3,6 +3,8 @@
     <summary><span>查看处理记录</span><span class="run-summary-time">{{ durationText(run.metrics.processing_seconds) }}</span></summary>
     <div class="run-summary-body">
       <dl>
+        <div v-if="run.kind === 'create' && timing?.preview"><dt>提交到显示首日路线</dt><dd>{{ durationText((timing.preview - timing.start) / 1000) }}</dd></div>
+        <div v-if="run.kind === 'create' && timing?.complete"><dt>提交到完整行程就绪</dt><dd>{{ durationText((timing.complete - timing.start) / 1000) }}</dd></div>
         <div v-if="run.metrics.queue_seconds != null"><dt>开始前等待</dt><dd>{{ durationText(run.metrics.queue_seconds) }}</dd></div>
         <div v-for="row in phaseRows(run.metrics)" :key="row.label"><dt>{{ row.label }}</dt><dd>{{ row.value }}</dd></div>
         <div><dt>模型调用</dt><dd>{{ run.metrics.model.calls }} 次<span v-if="run.metrics.model.in_flight"> · {{ run.metrics.model.in_flight }} 次等待响应</span><span v-if="run.metrics.model.failed_calls"> · {{ run.metrics.model.failed_calls }} 次未完成</span></dd></div>
@@ -20,8 +22,11 @@
 
 <script setup lang="ts">
 import type { PlanningRun } from '@/types'
+import { computed } from 'vue'
+import { readPlanTiming } from '@/utils/planTiming'
 import { durationText, tokensText, phaseRows } from '@/utils/runSummary'
-defineProps<{ run: PlanningRun; expanded?: boolean }>()
+const props = defineProps<{ run: PlanningRun; expanded?: boolean }>()
+const timing = computed(() => readPlanTiming(props.run.id))
 </script>
 
 <style scoped>

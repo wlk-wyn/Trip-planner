@@ -16,6 +16,11 @@
     </section>
     <div class="travel-workspace">
     <section class="form-card" aria-label="规划旅行"><div class="planner-body">
+      <section v-if="loading && observedRun?.route_preview && observedRun.status === 'running'" ref="firstRouteCard" class="first-route" aria-label="第一天路线初稿">
+        <header><strong>第 1 天 · {{ observedRun.route_preview.date }}</strong><span>规划中</span></header>
+        <ol><li v-for="(stop, i) in observedRun.route_preview.stops" :key="i"><small v-if="i"><template v-if="observedRun.route_preview.travel_minutes?.[i - 1] != null">{{ observedRun.route_preview.travel_minutes[i - 1] }} 分钟 </template>→ </small>{{ stop }}</li></ol>
+        <small>正在核实交通和停留时间，顺序可能调整。</small>
+      </section>
       <div v-if="intakeHistory.length" class="intake-thread" aria-live="polite">
         <div v-for="(turn, index) in intakeHistory" :key="index" :class="['intake-bubble', turn.role]">
           <span class="bubble-author">{{ turn.role === 'user' ? '你' : '旅行助手' }}</span>
@@ -184,7 +189,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, watch, onMounted, onUnmounted, computed } from 'vue'
+import { ref, reactive, watch, onMounted, onUnmounted, computed, nextTick } from 'vue'
+import { markPlanTiming } from '@/utils/planTiming'
 import { useRouter } from 'vue-router'
 import message from 'ant-design-vue/es/message'
 import { interpretTripIdea, apiUrl } from '@/services/api'
@@ -396,6 +402,7 @@ const startPlanning = async () => {
 }
 
 const submitIdea = async (suggested?: string) => {
+  const clickedAt = Date.now()
   const content = (suggested || tripIdea.value).trim()
   if (!content || intakeLoading.value || loading.value || referenceBusy.value) return
   if (await resumePendingIfAny()) return
@@ -426,7 +433,7 @@ const submitIdea = async (suggested?: string) => {
     if (!result.ready) return
 
     intakeLoading.value = false
-    await handleSubmit()
+    await handleSubmit(clickedAt)
   } catch (error: any) {
     intakeHistory.value.pop()
     tripIdea.value = content
@@ -719,7 +726,7 @@ const runWholeOCR = async (shotIdx: number) => {
   finally { shot.ocrLoading = false }
 }
 
-const handleSubmit = async () => {
+const handleSubmit = async (clickedAt = Date.now()) => {
   if (loading.value || referenceBusy.value) return
   if (await resumePendingIfAny()) return
   if (budgetPending.value) {
@@ -774,7 +781,7 @@ const handleSubmit = async () => {
     reference_candidates: referenceCandidates.value
   }
 
-  await runPlanning(requestData)
+  await runPlanning(requestData, clickedAt)
 }
 
 const planRunId = ref('')
@@ -794,16 +801,20 @@ function refreshPendingPlan() {
   pendingPlan.value = readPendingPlan(localStorage)
 }
 
-async function runPlanning(request: TripFormData | null) {
+async function runPlanning(request: TripFormData | null, clickedAt?: number) {
   if (loading.value || homeDisposed) return
   loading.value = true
+  observedRun.value = null
   recoveryError.value = ''
   planningStage.value = request ? '正在提交规划需求' : '正在连接上次规划'
   elapsedSeconds.value = 0
   loadingTimer = setInterval(() => elapsedSeconds.value += 1, 1000)
   try {
     const run = await connectPlan(localStorage, request, { read: readCreateRun, submit: startCreateRun }, () => crypto.randomUUID())
-    if (run && !homeDisposed) await followPlanRun(run)
+    if (run && !homeDisposed) {
+      if (clickedAt) markPlanTiming(run.id, 'start', clickedAt)
+      await followPlanRun(run)
+    }
   } catch (error: any) {
     if (homeDisposed) return
     refreshPendingSafely()
@@ -854,11 +865,23 @@ async function followPlanRun(run: PlanningRun) {
     throw new Error(final.error || (final.status === 'cancelled' ? '已取消生成' : '生成未完成，请稍后重试'))
   }
   selectSavedTrip(final.result)
+  markPlanTiming(run.id, 'complete')
   await clearPendingPlan(localStorage, run.id)
   sessionStorage.removeItem('tripChat')
   message.success('旅行计划已生成并保存')
   router.push({ path: '/result', query: { trip: final.result.id } })
 }
+
+const firstRouteCard = ref<HTMLElement | null>(null)
+watch(() => observedRun.value?.route_preview?.ready_at, async preview => {
+  const id = observedRun.value?.id
+  if (!preview || !id) return
+  await nextTick()
+  if (!homeDisposed && firstRouteCard.value && observedRun.value?.id === id) {
+    firstRouteCard.value.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+    markPlanTiming(id, 'preview')
+  }
+}, { flush: 'post' })
 
 async function cancelPlanning() {
   if (!planRunId.value) return
@@ -1381,6 +1404,11 @@ onUnmounted(() => {
   font-weight: 500;
 }
 .loading-hint { margin: 7px 0 0; color: var(--color-muted); font-size: 13px; }
+.first-route { padding: 18px; border: 1px solid var(--color-border); border-radius: 16px; background: var(--color-surface); margin-bottom: 16px; }
+.first-route header, .first-route ol { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.first-route header { justify-content: space-between; }
+.first-route ol { list-style: none; padding: 0; line-height: 1.7; }
+.first-route span, .first-route small { color: var(--color-muted); font-size: 12px; }
 .loading-cancel { margin-top: 12px; }
 .resume-trip { display: flex; align-items: center; gap: 12px; width: 100%; margin: -12px 0 24px; padding: 12px 16px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .resume-trip span:first-child { color: var(--color-muted); }

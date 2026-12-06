@@ -414,13 +414,17 @@ async def validate_schedule(plan, request, provider=None, progress=None, *, gate
     rows = []
     tasks = []
     day_stops = [stops_for_day(day) for day in plan.days]
+    publish = getattr(progress, 'publish_first_day', None)
+    note_preview_segment = await publish(plan.days[0], day_stops[0]) if publish and plan.days else None
     total = sum(max(0, len(stops) - 1) for stops in day_stops)
     done_count = 0
 
-    async def tracked(segment):
+    async def tracked(segment, preview_index):
         # Report inside the task so a stale count never lands after later stages.
         nonlocal done_count
         result = await segment
+        if note_preview_segment and preview_index is not None:
+            note_preview_segment(preview_index, result)
         done_count += 1
         try:
             await progress(f"核实交通 {done_count}/{total} 段", done_count, total)
@@ -431,9 +435,9 @@ async def validate_schedule(plan, request, provider=None, progress=None, *, gate
     for day, stops in zip(plan.days, day_stops):
         mode = "walking" if day.transportation == "步行" else "driving" if day.transportation == "自驾" else "transit"
         day_tasks = []
-        for a, b in zip(stops, stops[1:]):
+        for index, (a, b) in enumerate(zip(stops, stops[1:])):
             segment = route_segment(a, b, plan.city, mode, semaphore, provider, gate_lookup=gate_lookup)
-            day_tasks.append(asyncio.create_task(tracked(segment) if progress else segment))
+            day_tasks.append(asyncio.create_task(tracked(segment, index if day is plan.days[0] else None) if progress else segment))
         rows.append((day, stops, day_tasks, mode))
         tasks.extend(day_tasks)
     if tasks:

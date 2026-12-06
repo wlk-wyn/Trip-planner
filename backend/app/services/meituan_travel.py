@@ -146,9 +146,10 @@ def start_query(city, query):
 
 
 def retry_query(city, query):
-    key, _ = _query_key(city, query)
-    _failures.pop(key, None)
-    return start_query(city, query)
+    key, token = _query_key(city, query)
+    _start(key, city, query, token)
+    _cache.pop(key, None)
+    return query_status(city, query)
 
 
 async def query_travel(city, query):

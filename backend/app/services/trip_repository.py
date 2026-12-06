@@ -95,7 +95,7 @@ class TripRepository:
             # Additive, transactionally serialized migration for existing stores.
             db.execute('BEGIN IMMEDIATE')
             columns = {row['name'] for row in db.execute('PRAGMA table_info(planning_runs)')}
-            for column, definition in (('lease_token', 'TEXT'), ('lease_until', 'REAL'), ('attempt_count', 'INTEGER NOT NULL DEFAULT 0'), ('metrics', 'TEXT')):
+            for column, definition in (('lease_token', 'TEXT'), ('lease_until', 'REAL'), ('attempt_count', 'INTEGER NOT NULL DEFAULT 0'), ('metrics', 'TEXT'), ('route_preview', 'TEXT')):
                 if column not in columns:
                     db.execute(f'ALTER TABLE planning_runs ADD COLUMN {column} {definition}')
             db.execute('CREATE INDEX IF NOT EXISTS planning_run_recovery ON planning_runs(status,lease_until)')
@@ -154,13 +154,27 @@ class TripRepository:
                            (trip_id, encode(result), now, metrics, run_id))
         return self.read(owner, trip_id)
 
-    def commit(self, owner, trip_id, base_version, plan, origin, chat=None, run_id=None, extra=None, lease_token=None, run_metrics=None):
+    def commit(self, owner, trip_id, base_version, plan, origin, chat=None, run_id=None, extra=None, lease_token=None, run_metrics=None, *, proposal_id=None):
         now = datetime.now(timezone.utc).isoformat()
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM trips WHERE owner=? AND id=?", (owner, trip_id)).fetchone()
             if row is None:
                 raise KeyError(trip_id)
+            if proposal_id:
+                proposal = db.execute("SELECT base_version,result,payload FROM planning_runs WHERE owner=? AND trip_id=? AND id=? AND kind='chat' AND status='succeeded'", (owner, trip_id, proposal_id)).fetchone()
+                result = json.loads(proposal['result']) if proposal else {}
+                if not result.get('proposal'):
+                    raise KeyError(proposal_id)
+                if result['proposal'].get('applied'):
+                    return self.read(owner, trip_id)
+                base_version = proposal['base_version']
+                prepared = json.loads(proposal['payload'])['prepared']
+                plan = prepared['plan']
+                chat = json.loads(row['chat']) + prepared['history'][-2:]
+                # Confirmation and the version write share the same transaction.
+                result['proposal']['applied'] = True
+                db.execute("UPDATE planning_runs SET result=? WHERE id=?", (json.dumps(result, ensure_ascii=False), proposal_id))
             if run_id:
                 run = db.execute("SELECT * FROM planning_runs WHERE id=? AND owner=? AND trip_id=?", (run_id,owner,trip_id)).fetchone()
                 if not run or run["status"] == "cancelled":

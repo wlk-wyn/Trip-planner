@@ -257,7 +257,7 @@ async def run_events(run_id: str, request: Request, owner=Depends(owner_token), 
             while True:
                 event.clear()
                 run = await run_in_threadpool(read_run, repo, owner, run_id)
-                snapshot = (run["status"], run["stage"], run["queries"])
+                snapshot = (run["status"], run["stage"], run["queries"], run.get("route_preview"))
                 if snapshot != last:
                     last = snapshot
                     yield f"event: run\ndata: {json.dumps(run, ensure_ascii=False)}\n\n"
@@ -441,6 +441,7 @@ async def revalidate(trip_id: str, request: ValidateTrip, owner=Depends(owner_to
 class StartRun(BaseModel):
     base_version: int = Field(..., ge=1)
     kind: Literal["optimize", "chat"]
+    preview_changes: bool = False
     date: str = ""
     dates: list[str] = Field(default_factory=list, max_length=14)
     message: str = Field(default="", max_length=1500)
@@ -453,6 +454,8 @@ async def start_planning_run(trip_id: str, request: StartRun, owner=Depends(owne
     if request.kind == "chat" and not request.message.strip():
         raise HTTPException(422,"请输入调整需求")
     body=request.model_dump(mode="json")
+    if not request.preview_changes:
+        body.pop('preview_changes')
     try: return await enqueue_run(repo,owner,trip_id,body)
     except QueueCapacityError as exc: raise HTTPException(429,str(exc),headers={'Retry-After':str(exc.retry_after)})
     except ValueError as exc: raise HTTPException(422,str(exc))
@@ -467,6 +470,11 @@ def list_planning_runs(trip_id: str, owner=Depends(owner_token), repo=Depends(re
     with repo.connect() as db:
         rows=db.execute("SELECT id FROM planning_runs WHERE owner=? AND trip_id=? ORDER BY created_at DESC LIMIT 5",(owner,trip_id)).fetchall()
     return [read_run(repo,owner,row["id"]) for row in rows]
+
+
+@router.post("/{trip_id}/runs/{run_id}/apply")
+def apply_chat_proposal(trip_id: str, run_id: str, owner=Depends(owner_token), repo=Depends(repository)):
+    return invoke(lambda: repo.commit(owner, trip_id, None, None, 'chat', proposal_id=run_id))
 
 
 @router.get("/{trip_id}/runs/{run_id}")

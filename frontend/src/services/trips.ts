@@ -53,7 +53,8 @@ export function selectSavedTrip(trip: SavedTrip) {
 export const validateTrip = (id: string, version: number) => request<SavedTrip>("POST", `/${id}/validate`, { base_version: version })
 
 // value: chat message, one date, or several dates (optimized in one run and saved as one version)
-export const startRun = (id: string, version: number, kind: 'chat' | 'optimize', value: string | string[], requestId: string) => request<PlanningRun>('POST', `/${id}/runs`, { base_version: version, kind, request_id: requestId, ...(kind === 'chat' ? { message: value } : Array.isArray(value) ? { dates: value } : { date: value }) })
+export const startRun = (id: string, version: number, kind: 'chat' | 'optimize', value: string | string[], requestId: string) => request<PlanningRun>('POST', `/${id}/runs`, { base_version: version, kind, request_id: requestId, ...(kind === 'chat' ? { message: value, preview_changes: true } : Array.isArray(value) ? { dates: value } : { date: value }) })
+export const applyChatProposal = (id: string, runId: string) => request<SavedTrip>('POST', `/${id}/runs/${runId}/apply`)
 export const weatherCheck = (id: string) => request<WeatherAdvice>('GET', `/${id}/weather`)
 export const planChecks = (id: string) => request<{ version: number; issues: PlanIssue[]; days: import('@/types').DayDiagnosis[]; cost_report: import('@/types').CostReport; fact_report: import('@/types').FactReport; visit_reminders: import('@/types').VisitReminder[]; admission_statuses?: import('@/types/admission').TripAdmissions }>('GET', `/${id}/checks`)
 export const previewCost = (id: string, version: number, context: import('@/types').TripCostContext) => request<{ version: number; cost_report: import('@/types').CostReport }>('POST', `/${id}/cost-preview`, { base_version: version, context })

@@ -21,6 +21,18 @@ from test_travel_agent import PLAN, REQUEST
 
 
 class ProviderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_explicit_refresh_replaces_cached_quote_and_shares_the_request(self):
+        async def quote(price):
+            return dict(content=price, source='meituan', queried_at='2026-12-01T00:00:00Z', cached=False)
+        quotes = [await quote('¥80'), await quote('¥70')]
+        with patch.object(service, '_fetch', new=AsyncMock(side_effect=quotes)) as fetch:
+            await service.query_travel('杭州', '同一日门票')
+            self.assertEqual(service.query_status('杭州', '同一日门票')['content'], '¥80')
+            for _ in range(2):
+                self.assertEqual(service.retry_query('杭州', '同一日门票')['status'], 'pending')
+            await asyncio.gather(*list(service._inflight.values()))
+            self.assertEqual(service.query_status('杭州', '同一日门票')['content'], '¥70')
+            self.assertEqual(fetch.await_count, 2)
     async def asyncSetUp(self):
         service._cache.clear()
         self.settings = patch.object(service, 'get_settings', return_value=SimpleNamespace(meituan_travel_token=SecretStr('synthetic-secret')))

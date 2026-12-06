@@ -88,6 +88,7 @@ def read_run(repo, owner, run_id):
     for field in ('lease_token', 'lease_until', 'attempt_count'):
         result.pop(field, None)
     result["result"]=json.loads(result["result"]) if result["result"] else None
+    result["route_preview"] = json.loads(result["route_preview"]) if result.get("route_preview") else None
     ended=datetime.fromisoformat(result["updated_at"]) if result["status"] in TERMINAL else datetime.now(timezone.utc)
     result["elapsed_seconds"]=max(0,round((ended-datetime.fromisoformat(result["created_at"])).total_seconds()))
     return result
@@ -308,13 +309,19 @@ async def _execute_observed(repo,owner,run_id,lease_token,row):
     payload=json.loads(row["payload"]); body=payload["body"]; current=payload.get("current")
     namespace_token = _checkpoint_namespace.set(f"{run_id}:attempt:{row['attempt_count']}")
     progress_lock = asyncio.Lock()
+    first_day = None
+    preview_dirty = False
     async def progress(stage,queries=0,total=0):
+        nonlocal preview_dirty
         # Cached route results can complete together. Serialize writes so a slow
         # earlier SQLite write cannot overwrite a later progress update.
         async with progress_lock:
             # Snapshot shared counters on the event loop, before dispatching SQL
             # to a worker thread that could otherwise race concurrent tool updates.
             values = {'stage':stage, 'queries':queries, 'updated_at':now(), 'metrics':json.dumps(usage_snapshot())}
+            if preview_dirty:
+                values['route_preview'] = json.dumps(first_day, ensure_ascii=False)
+                preview_dirty = False
             await database_call(owned_update, repo, owner, run_id, lease_token, values)
             notify(run_id)
 
@@ -335,6 +342,35 @@ async def _execute_observed(repo,owner,run_id,lease_token,row):
             # Observation is best effort; the separate lease heartbeat governs
             # execution ownership. Never fail a plan just because metrics failed.
             logger.warning('Live planning metrics stopped: %s', type(exc).__name__)
+
+    if body['kind'] == 'create':
+        async def publish_stops(date, names, phase):
+            nonlocal first_day
+            stamp = now()
+            first_day = {'date': date, 'stops': names, 'phase': phase, 'travel_minutes': [None] * (len(names) - 1),
+                         'ready_at': first_day['ready_at'] if first_day else stamp}
+            await database_call(owned_update, repo, owner, run_id, lease_token,
+                                {'route_preview': json.dumps(first_day, ensure_ascii=False), 'updated_at': stamp})
+            notify(run_id)
+
+        async def publish_outline(date, names):
+            if not first_day and date == body['request']['start_date']:
+                await publish_stops(date, names, 'outline')
+
+        async def publish_first_day(day, stops):
+            if day.date != body['request']['start_date'] or not stops or (first_day and first_day['phase'] == 'routing'):
+                return
+            from .schedule_validator import display_name
+            await publish_stops(day.date, [display_name(stop) for stop in stops], 'routing')
+
+            def note_segment(index, segment):
+                nonlocal preview_dirty
+                if segment.status == 'verified' and segment.duration_minutes is not None:
+                    first_day['travel_minutes'][index] = segment.duration_minutes
+                    preview_dirty = True
+            return note_segment
+        progress.publish_first_day = publish_first_day
+        progress.publish_outline = publish_outline
 
     publisher = asyncio.create_task(publish_metrics(), name='planning-metrics-publisher')
     try:
@@ -365,11 +401,13 @@ async def _execute_observed(repo,owner,run_id,lease_token,row):
         else:
             from ..agents.travel_agent import get_travel_agent
             await progress("理解需求并核实地点")
+            original_days = {day.date: day for day in plan.days}
             with phase_scope('planning'):
                 plan,reply,changed,actions=await get_travel_agent().run(request,plan,body["message"],current["chat"],run_id=_checkpoint_namespace.get(),progress=progress)
-            if changed:
+            revised_days = [day for day in plan.days if day != original_days.get(day.date)] if changed else []
+            if revised_days:
                 with phase_scope('pricing'):
-                    await _estimate_tickets(plan,progress)
+                    await _estimate_tickets(plan.model_copy(update={'days': revised_days}),progress)
             extra={"reply":reply,"changed":changed,"actions":actions}
             history=[*current["chat"],{"role":"user","content":body["message"]},{"role":"assistant","content":reply,"changed":changed,"actions":actions}]
         from .plan_quality import evaluate_plan
@@ -377,6 +415,18 @@ async def _execute_observed(repo,owner,run_id,lease_token,row):
         # A prepared checkpoint avoids repeating all work if interrupted before commit.
         payload["prepared"]={"plan":plan.model_dump(),"extra":extra,"history":history}
         await database_call(owned_update,repo,owner,run_id,lease_token,{'payload':json.dumps(payload,ensure_ascii=False)})
+        if body.get('preview_changes') and body['kind'] == 'chat' and extra.get('changed'):
+            from .trip_repository import change_summary
+            from .current_itinerary import requested_pace_day
+            candidate = plan.model_dump()
+            result = {**current, 'plan': candidate, 'change_summary': change_summary(TripPlan.model_validate(current['plan']).model_dump(), candidate),
+                      'proposal': {'run_id': run_id, 'prompt': body['message'], 'applied': False}}
+            if requested_pace_day(body['message']) is not None:
+                result['proposal']['pace_note'] = extra['reply']
+            await database_call(owned_update, repo, owner, run_id, lease_token, {
+                'status': 'succeeded', 'stage': '等待采用方案', 'result': json.dumps(result, ensure_ascii=False),
+                'metrics': json.dumps(usage_snapshot()), 'updated_at': now()})
+            return
         await progress("保存调整结果", read_run(repo,owner,run_id)["queries"])
         with phase_scope('saving'):
             await database_call(repo.commit,owner,current["id"],body["base_version"],plan.model_dump(),body["kind"],history,run_id=run_id,extra=extra,lease_token=lease_token,run_metrics=usage_snapshot)

@@ -37,7 +37,7 @@ def claim(repo, owner, run_id, *, ttl, capacity, max_attempts, queue_timeout=180
         if active >= capacity:
             db.execute("UPDATE planning_runs SET status='queued',stage='排队等待处理',lease_token=NULL,lease_until=NULL WHERE id=?", (run_id,))
             return None
-        db.execute("UPDATE planning_runs SET status='running',lease_token=?,lease_until=?,attempt_count=attempt_count+1,updated_at=? WHERE id=?",
+        db.execute("UPDATE planning_runs SET status='running',lease_token=?,lease_until=?,attempt_count=attempt_count+1,route_preview=NULL,updated_at=? WHERE id=?",
                    (token, instant+ttl, stamp(), run_id))
     return token
 
@@ -52,14 +52,14 @@ def renew(repo, owner, run_id, token, ttl):
 
 def owned_update(repo, owner, run_id, token, values):
     """Update internal job fields only while this execution still owns its lease."""
-    if set(values) - {'stage', 'queries', 'payload', 'status', 'error', 'updated_at', 'metrics'}:
+    if set(values) - {'stage', 'queries', 'payload', 'status', 'error', 'updated_at', 'metrics', 'route_preview', 'result'}:
         raise ValueError('Unsupported planning job update')
     with repo.connect() as db:
         db.execute('BEGIN IMMEDIATE')
         row = db.execute('SELECT * FROM planning_runs WHERE id=? AND owner=?', (run_id, owner)).fetchone()
         require_lease(row, token)
         fields, args = list(values), list(values.values())
-        if values.get('status') in {'failed', 'conflict'}:
+        if values.get('status') in {'succeeded', 'failed', 'conflict'}:
             fields += ['lease_token', 'lease_until']; args += [None, None]
         db.execute('UPDATE planning_runs SET '+','.join(f'{key}=?' for key in fields)+' WHERE id=?', [*args, run_id])
 

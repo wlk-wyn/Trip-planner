@@ -9,14 +9,29 @@
           v-model="chatInput"
           :messages="chatMessages"
           :loading="chatLoading"
-          :disabled="busy || editMode || diyMode"
+          :disabled="busy || editMode || diyMode || !!proposal"
           :prompts="agentPrompts"
           :format-actions="formatAgentActions"
           :open="agentOpen"
           :day-number="(activeDays[0] ?? 0) + 1"
           @send="sendAgentMessage"
           @close="closeAgent"
-        />
+        >
+          <section v-if="proposal" class="proposal-card" aria-label="行程调整预览">
+            <strong>建议这样调整</strong>
+            <p>{{ proposal.proposal?.pace_note || proposal.proposal?.prompt }}</p>
+            <template v-if="impact.length">
+              <div v-for="day in impact" :key="day.day"><b>第 {{ day.day }} 天</b>
+                <ul><li v-for="line in day.lines" :key="line">{{ line }}</li></ul>
+              </div>
+            </template>
+            <p v-else>{{ proposal.change_summary?.join('，') }}</p>
+            <div class="proposal-actions">
+              <button type="button" :disabled="busy || editMode || diyMode" @click="acceptProposal">采用方案</button>
+              <button type="button" :disabled="saving" @click="dismissProposal">保留原行程</button>
+            </div>
+          </section>
+        </AgentPanel>
         </Transition>
         <button ref="agentLauncher" type="button" class="assistant-launcher" :aria-label="agentOpen ? '收起旅行对话' : '打开旅行对话'" :aria-expanded="agentOpen" aria-controls="agent" @click="agentOpen ? closeAgent() : openAgent()">
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M21 11.5a8 8 0 0 1-8 8H8l-4.5 2 1.4-4.5A8 8 0 1 1 21 11.5Z" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round"/><path d="M8 11.5h.01m4.5 0h.01m4.5 0h.01" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
@@ -476,6 +491,8 @@ import { visibleResource } from '@/utils/visibleResource'
 import type { TripPlan, Alternative, ChatTurn, TripFormData, SavedTrip, TripVersion, ReferenceCandidate } from '@/types'
 import { createTrip, readTrip, commitTrip, tripVersions, restoreTrip, selectSavedTrip, validateTrip, startRun, readRun, listRuns, cancelRun, watchRun, weatherCheck, planChecks, tripPrep, enrichTrip, dayFixes } from '@/services/trips'
 import { runMissing, runWatchRejected } from '@/utils/serviceError'
+import { applyChatProposal } from '@/services/trips'
+import { proposalImpact } from '@/utils/proposalImpact'
 import DayTimeline from '@/components/DayTimeline.vue'
 import PlaceThumbnail from '@/components/PlaceThumbnail.vue'
 import CostInput from '@/components/CostInput.vue'
@@ -822,6 +839,40 @@ const runBusy = computed(() => !!activeRun.value && ['queued', 'running'].includ
 const runConnectionIssue = ref('')
 let runDisposed = false
 const pendingRunKey = () => `pendingRun:${savedId.value}`
+const proposalKey = () => `chatProposal:${savedId.value}`
+const proposal = ref<PlanningRun['result']>(null)
+const impact = computed(() => proposal.value && tripPlan.value ? proposalImpact(tripPlan.value, proposal.value.plan) : [])
+function showProposal(result: NonNullable<PlanningRun['result']>) {
+  if (!result.proposal || result.proposal.applied || result.version !== savedVersion.value) return
+  proposal.value = result
+  localStorage.setItem(proposalKey(), result.proposal.run_id)
+  agentOpen.value = true
+  void agentPanel.value?.scrollToEnd()
+}
+function dismissProposal() {
+  proposal.value = null
+  localStorage.removeItem(proposalKey())
+}
+async function acceptProposal() {
+  const id = proposal.value?.proposal?.run_id
+  if (!id || busy.value || editMode.value || diyMode.value) return
+  saving.value = true
+  try {
+    const saved = await applyChatProposal(savedId.value, id)
+    dismissProposal()
+    applySaved(saved)
+    lastSummary.value = saved.change_summary || []
+    message.success('已采用方案，可在版本记录中撤销')
+    await loadVersions()
+    await refreshMaps()
+  } catch (e: any) {
+    if (e.status === 409) {
+      dismissProposal()
+      applySaved(await readTrip(savedId.value))
+    }
+    message.error(e.message)
+  } finally { saving.value = false }
+}
 async function awaitRun(run: PlanningRun) {
   activeRun.value = run
   if (['queued', 'running'].includes(run.status)) {
@@ -842,6 +893,8 @@ async function awaitRun(run: PlanningRun) {
     }
   }
   if (runDisposed) throw new Error('页面已关闭，任务继续执行')
+  if (activeRun.value.result?.proposal && !activeRun.value.result.proposal.applied)
+    localStorage.setItem(proposalKey(), run.id)
   localStorage.removeItem(pendingRunKey())
   if (activeRun.value.status !== 'succeeded' || !activeRun.value.result) throw new Error(activeRun.value.error || (activeRun.value.status === 'cancelled' ? '任务已取消，原行程保留' : '任务未完成，原行程保留'))
   return activeRun.value.result
@@ -884,11 +937,18 @@ async function reconnectRun() {
   try {
     const pending = localStorage.getItem(pendingRunKey())
     const runs = await listRuns(savedId.value)
+    const previous = localStorage.getItem(proposalKey())
+    if (previous) {
+      const candidate = runs.find(item => item.id === previous) || await readRun(savedId.value, previous)
+      if (candidate.result?.proposal && !candidate.result.proposal.applied && candidate.result.version === savedVersion.value) showProposal(candidate.result)
+      else dismissProposal()
+    }
     const run = runs.find(item => item.id === pending) || runs.find(item => ['queued', 'running'].includes(item.status))
     if (!run) { activeRun.value = runs.find(item => item.metrics) || null; localStorage.removeItem(pendingRunKey()); return }
     if (run.kind === 'chat') chatLoading.value = true
     else saving.value = true
     const result = await awaitRun(run)
+    if (result.proposal) { showProposal(result); return }
     applySaved(await readTrip(savedId.value))
     lastSummary.value = result.change_summary || []
     await loadVersions(); await refreshMaps()
@@ -896,7 +956,10 @@ async function reconnectRun() {
   } catch(e: any) { if (!runDisposed) message.warning(e.message) }
   finally { chatLoading.value = false; saving.value = false }
 }
-const agentPrompts = computed(() => [`第${(activeDays.value[0] || 0) + 1}天轻松一点`, `第${(activeDays.value[0] || 0) + 1}天附近有什么餐厅推荐？`, '这趟行程需要注意什么？'])
+const agentPrompts = computed(() => {
+  const day = `第${(activeDays.value[0] || 0) + 1}天`
+  return [`${day}轻松一点`, `${day}附近有什么餐厅推荐？`, `${day}路上要多久？`]
+})
 const agentActionLabels: Record<string, string> = {
   search_attractions: '景点', search_hotels: '酒店', search_restaurants: '餐厅', check_weather: '天气', read_reference: '攻略'
 }
@@ -908,6 +971,7 @@ const normalizeDayIndices = (plan: TripPlan): TripPlan => ({
 
 const originLabel = (origin: string) => ({ initial: '生成初稿', agent: '对话调整', manual: '手动编辑', diy: 'DIY 调整', route: '路线优化', optimize: '路线优化', chat: '对话调整', restore: '恢复历史', validation: '时间校验', enrich: '补充价格', fix: '冲突调整',hotel_quote:'入住日期报价', appointment: '入场时间', ticket_booking: '门票预订记录' }[origin] || origin)
 function applySaved(trip: SavedTrip) {
+  if (proposal.value && proposal.value.version !== trip.version) dismissProposal()
   savedId.value = trip.id
   savedVersion.value = trip.version
   savedRequest.value = trip.request
@@ -972,7 +1036,7 @@ function referenceUsage(candidate: ReferenceCandidate) {
 
 const sendAgentMessage = async (preset?: string) => {
   const prompt = (preset ?? chatInput.value).trim()
-  if (!prompt || !tripPlan.value || busy.value || editMode.value || diyMode.value) return
+  if (!prompt || !tripPlan.value || proposal.value || busy.value || editMode.value || diyMode.value) return
   agentOpen.value = true
   chatLoading.value = true
   const beforeMessages = [...chatMessages.value]
@@ -983,6 +1047,11 @@ const sendAgentMessage = async (preset?: string) => {
     await nextTick()
     void agentPanel.value?.scrollToEnd()
     const response = await beginRun('chat', prompt)
+    if (response.proposal) {
+      chatMessages.value = beforeMessages
+      showProposal(response)
+      return
+    }
     applySaved(await readTrip(savedId.value))
     if (response.changed) {
       lastSummary.value = response.change_summary || []
@@ -1760,6 +1829,14 @@ const addAttractionMarkers = (AMap: any) => {
 </script>
 
 <style scoped>
+.proposal-card { padding: 14px; border: 1px solid var(--color-border); border-radius: 14px; background: var(--color-surface); font-size: 13px; line-height: 1.6; }
+.proposal-card > strong { font-size: 15px; }
+.proposal-card p { color: var(--color-muted); margin: 4px 0 10px; }
+.proposal-card ul { margin: 4px 0 10px; padding-left: 18px; }
+.proposal-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.proposal-actions button { padding: 8px 12px; border: 1px solid var(--color-border); border-radius: 9px; background: var(--color-surface); color: var(--color-text); cursor: pointer; }
+.proposal-actions button:first-child { background: var(--agent-action); color: white; }
+.proposal-actions button:disabled { opacity: .55; cursor: wait; }
 .checks-feedback { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; max-width: 1200px; margin: 16px auto; padding: 12px 16px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); color: var(--color-muted); font-size: 13px; line-height: 1.6; }
 .advice-reference-note { color: var(--color-muted); font-size: 12px; line-height: 1.7; }
 .visit-preparation { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin: 14px 0; padding: 14px 16px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); }

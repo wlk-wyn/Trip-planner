@@ -522,9 +522,15 @@ class TravelAgent:
         user_message: str = "", history: Optional[list[dict[str, str]]] = None,
         run_id: str = "", progress=None, *, prefetch: bool = False,
     ) -> tuple[TripPlan, str, bool, list[str]]:
+        from ..services.current_itinerary import requested_pace_day, check_pace_change
+        pace_day = requested_pace_day(user_message) if current_plan else None
         if current_plan is not None:
-            from ..services.current_itinerary import saved_places_answer
-            answer=saved_places_answer(current_plan,user_message)
+            if pace_day is not None and not 1 <= pace_day <= len(current_plan.days):
+                return current_plan, f'这趟行程共 {len(current_plan.days)} 天。你想把哪一天安排得轻松一些？', False, []
+            from ..services.current_itinerary import saved_places_answer, saved_route_answer, saved_directions_answer
+            answer = (saved_directions_answer(current_plan, user_message, request, history)
+                      or saved_route_answer(current_plan, user_message, request)
+                      or saved_places_answer(current_plan, user_message))
             if answer is not None:
                 from ..services.observability import record_event
                 record_event('saved_itinerary_fast_answers')
@@ -550,11 +556,17 @@ class TravelAgent:
             "schedule": True, "attractions": {"__all__": {"photos", "image_url", "hours_evidence", "price_evidence"}},
             "meals": {"__all__": {"image_url", "hours_evidence", "price_evidence"}},
             "hotel": {"hours_evidence", "price_evidence"}}}}) if current_plan else None
+        scope = revision_scope(user_message, len(current_plan.days)) if current_plan else None
+        if pace_day is not None:
+            scope = {pace_day - 1}
         if current_context:
-            from ..services.current_itinerary import timeline_reference
-            for data,day in zip(current_context['days'],current_plan.days):
+            from ..services.current_itinerary import pace_reference, timeline_reference
+            pace_requested = re.search(r'轻松|少走|太赶|慢一点|慢一些|别太累', user_message)
+            for index,(data,day) in enumerate(zip(current_context['days'],current_plan.days)):
                 data['daily_window_note']='start_time/end_time为出发及返回窗口，不能当作入园时刻'
                 data['timeline_reference']=timeline_reference(day,request)
+                if pace_requested and (scope is None or index in scope):
+                    data['pace_reference'] = pace_reference(day, data['timeline_reference'])
                 data['time_status']=day.schedule.status if data['timeline_reference'] else 'needs_revalidation'
                 data['time_conflicts']=list(day.schedule.conflicts) if day.schedule else []
         if is_revision:
@@ -582,6 +594,9 @@ add 餐厅用 meal_type；景点可填 visit_duration。update_visit 只改 visi
 reorder 用 order=[该类全部 item_id]；update_day 可填 start_time/end_time/buffer_minutes。
 用户明确要求跨日移动时，可用 move_visit，填写源 date、item_id、kind 和 target_date；禁止移动酒店、锁定项和预约。
 只问问题返回 changed=false、reply，不修改。保留 DIY 餐厅、酒店、加餐和锁定项。
+用户要求轻松或少走路时，参考目标日期 pace_reference 中的最长路段、停留和已查询交通，优先尝试减少绕行。
+保留点名要去的地点、锁定和预约。不靠缩短游览或虚减缓冲声称少走路。walking_minutes 仅含地点间步行，null 表示证据不足。
+仅当需要新地点时搜索。修改后交通耗时由程序校验，回答中不要预测能省几分钟。
 """ if is_revision else ""
 
         async def agent_node(state: AgentState) -> dict:
@@ -601,7 +616,20 @@ reorder 用 order=[该类全部 item_id]；update_day 可填 start_time/end_time
                     from ..services.observability import record_event
                     record_event('candidate_scope_pairs_shown', len(advice['observed_parent_pairs']))
             # Day-by-day progress only makes sense while a full new itinerary is being written.
-            response = await call_model(model, messages, None if is_revision or repairing else progress)
+            report = None if is_revision or repairing else progress
+            publish_outline = getattr(report, 'publish_outline', None)
+            if publish_outline:
+                candidates = _evidence(state['messages'], None)['by_id']['attractions']
+                async def report_day(day):
+                    items = day.get('attractions')
+                    if day.get('date') != request.start_date or not isinstance(items, list) or not items:
+                        return
+                    ids = [item.get('poi_id') for item in items if isinstance(item, dict)]
+                    if len(ids) == len(items) and all(isinstance(id_, str) and id_ in candidates for id_ in ids):
+                        await publish_outline(day['date'], [candidates[id_]['name'] for id_ in ids])
+                response = await call_model(model, messages, report, first_day=report_day)
+            else:
+                response = await call_model(model, messages, report)
             return {"messages": [*context_updates, response]}
 
         async def tools_node(state: AgentState) -> dict:
@@ -655,7 +683,11 @@ reorder 用 order=[该类全部 item_id]；update_day 可填 start_time/end_time
                     return {**self._settle_conflicts(state, plan, plan, reply, request), 'meal_repair_attempts': meal_attempts}
                 if is_revision and changed is True and "patch" in envelope:
                     plan, affected = apply_patch(current_plan, PlanPatch.model_validate(envelope["patch"]), evidence,
-                                                 revision_scope(user_message, len(current_plan.days)))
+                                                 scope)
+                    from ..services.ticket_bookings import preserve_bookings
+                    preserve_bookings(plan, current_plan)
+                    if pace_day is not None:
+                        check_pace_change(current_plan.days[pace_day-1], plan.days[pace_day-1], request)
                     check_reference_constraints(plan, request)
                     working = plan.model_copy(update={"days": [plan.days[i] for i in sorted(affected)]})
                     for day in working.days: day.identify_visits()
@@ -682,12 +714,11 @@ reorder 用 order=[该类全部 item_id]；update_day 可填 start_time/end_time
                 expected_dates = [(date.fromisoformat(request.start_date) + timedelta(days=index)).isoformat() for index in range(request.travel_days)]
                 if [day.date for day in plan.days] != expected_dates:
                     raise ValueError("请保留完整日期范围，每个日期必须有且只有一天行程")
-                scope = revision_scope(user_message, len(current_plan.days)) if current_plan else None
-                if scope is not None:
+                if current_plan and scope is not None:
                     for index in range(len(plan.days)):
                         if index not in scope:
                             plan.days[index] = current_plan.days[index].model_copy(deep=True)
-                working = plan if scope is None else plan.model_copy(update={"days": [day for index, day in enumerate(plan.days) if index in scope]})
+                working = plan if not current_plan or scope is None else plan.model_copy(update={"days": [day for index, day in enumerate(plan.days) if index in scope]})
                 if not current_plan:
                     # New plans get meals matched to the route anyway; unverified model picks are dropped.
                     for day in working.days:
@@ -745,7 +776,9 @@ reorder 用 order=[该类全部 item_id]；update_day 可填 start_time/end_time
                                     place.hours_evidence = old.hours_evidence.model_copy(deep=True)
                 for day in working.days: day.identify_visits()
                 from ..services.ticket_bookings import preserve_bookings
-                preserve_bookings(working, current_plan)
+                preserve_bookings(plan, current_plan)
+                if pace_day is not None:
+                    check_pace_change(current_plan.days[pace_day-1], plan.days[pace_day-1], request)
                 check_reference_constraints(plan, request)
                 await self._check_schedule(working, request, progress)
                 if not current_plan and draft is None:
@@ -858,6 +891,9 @@ reorder 用 order=[该类全部 item_id]；update_day 可填 start_time/end_time
                 day.description=day_outline(day)
             result['plan'].overall_suggestions=plan_overview(result['plan'])
         actions = [message.name for message in result["messages"] if isinstance(message, ToolMessage) and message.name]
+        if pace_day is not None and result['plan'] != current_plan:
+            from ..services.current_itinerary import pace_change_note
+            result['reply'] = pace_change_note(current_plan, result['plan'], request) or result['reply']
         return result["plan"], result["reply"], is_revision and result["plan"] != current_plan, actions
 
 
