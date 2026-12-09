@@ -103,7 +103,7 @@
     </div>
     <ConflictFixPanel v-if="workspaceView === 'daily' && fixDay != null" :day-index="fixDay" :original="fixOriginal" :proposals="fixProposals" :loading="fixLoading" :stale="fixStale" :disabled="busy || fixLoading || editMode || diyMode" @apply="applyFix" @close="closeFixes" />
     <section v-if="workspaceView === 'history' || (workspaceView === 'daily' && lastSummary.length)" id="trip-versions" class="version-panel">
-      <div v-if="lastSummary.length" aria-live="polite" class="last-summary"><strong>本次修改</strong><p v-for="line in lastSummary" :key="line">{{ line }}</p>
+      <div v-if="workspaceView === 'daily' && lastSummary.length" aria-live="polite" class="last-summary"><strong>本次修改</strong><p v-for="line in lastSummary" :key="line">{{ line }}</p>
         <div class="summary-actions"><button type="button" :disabled="busy || versions.length < 2" @click="undoLast">撤销这次修改</button><button type="button" @click="lastSummary = []">知道了</button></div></div>
       <div v-if="workspaceView === 'history'"><h2>修改记录 <button type="button" class="panel-close" aria-label="关闭修改记录" @click="workspaceView = 'daily'">×</button></h2><article v-for="item in versions" :key="item.version"><div><strong>版本 {{ item.version }} · {{ originLabel(item.origin) }}</strong><small>{{ new Date(item.created_at).toLocaleString() }}</small><p>{{ item.summary.join('；') }}</p></div><button type="button" :disabled="busy || item.version === savedVersion" @click="restoreVersion(item.version)">{{ item.version === savedVersion ? '当前版本' : '恢复此版本' }}</button></article></div>
     </section>
