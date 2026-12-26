@@ -23,7 +23,7 @@ export async function awaitTicketQuery(start: () => Promise<TicketQueryState>, p
     if (state && state.status !== 'pending') throw new Error('后台查询记录已结束，请手动重新查询')
     if (state) progress(state.elapsed_seconds ?? 0)
     // Read immediately after an ambiguous submit; subsequent failures back off.
-    if (state || failures > 1) await pause(3000)
+    if (state || failures > 1) await pause(failures ? 3000 : Math.max(1, state?.retry_after_seconds ?? 3) * 1000)
     if (!active()) return null
     try {
       const next = await poll()

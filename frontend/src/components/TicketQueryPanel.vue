@@ -47,7 +47,7 @@
 </template>
 <script setup lang="ts">
 import { computed, ref, watch, onUnmounted } from 'vue'
-import { queryTickets, readTicketQuery, type TicketQueryResult } from '@/services/trips'
+import { queryTickets, readTicketQuery, type TicketQueryState, type TicketQueryResult } from '@/services/trips'
 import { awaitTicketQuery } from '@/utils/ticketQuery'
 import { lastQuote, rememberQuote } from '@/utils/ticketSnapshots'
 import { officialTicketReference } from '@/utils/factDescription'
@@ -99,7 +99,7 @@ watch(() => [props.open, props.version, snapshotKey.value], async () => {
   try {
     const state = await readTicketQuery(props.tripId, props.version, props.dayDate, props.itemId, visitDate.value)
     if (current !== generation) return
-    if (state.status === 'pending') await search(false, true)
+    if (state.status === 'pending') await search(false, state)
     else if (state.content && state.queried_at) showQuote(state as TicketQueryResult)
   } catch { /* The explicit query button can retry, even when the service is offline. */ }
 }, { immediate: true })
@@ -108,13 +108,13 @@ function showQuote(quote: TicketQueryResult) {
   result.value = quote
   rememberQuote(snapshotKey.value, quote)
 }
-async function search(retry = false, resume = false) {
+async function search(retry = false, resume?: TicketQueryState) {
   if (loading.value || panelWorking.value || !props.open || !props.tripId || !props.itemId || !visitDate.value || visitDate.value < today) return
   const request = ++generation
   loading.value = true; reconnecting.value = false; elapsed.value = 0; error.value = ''
   try {
     const args = [props.tripId, props.version, props.dayDate, props.itemId, visitDate.value] as const
-    const response = await awaitTicketQuery(() => resume ? readTicketQuery(...args) : queryTickets(...args, retry), () => readTicketQuery(...args),
+    const response = await awaitTicketQuery(() => resume ? Promise.resolve(resume) : queryTickets(...args, retry), () => readTicketQuery(...args),
       () => request === generation && props.open, seconds => { elapsed.value = seconds }, undefined,
       recovering => { reconnecting.value = recovering })
     if (!response || request !== generation) return

@@ -3,6 +3,7 @@ import { useRouter } from 'vue-router'
 import message from 'ant-design-vue/es/message'
 import type { PlanningRun, TripFormData } from '@/types'
 import { selectSavedTrip, startCreateRun, readCreateRun, cancelCreateRun, watchRun } from '@/services/trips'
+import { stageFreshPlan } from '@/utils/freshPlan'
 import { markPlanTiming } from '@/utils/planTiming'
 import { runMissing } from '@/utils/serviceError'
 import { connectPlan, readPendingPlan, clearPendingPlan, PENDING_PLAN_KEY, type PendingPlan } from '@/utils/pendingPlan'
@@ -44,7 +45,7 @@ export function usePlanningRun() {
       const run = await connectPlan(localStorage, request, { read: readCreateRun, submit: startCreateRun }, () => crypto.randomUUID())
       if (run && !homeDisposed) {
         if (clickedAt) markPlanTiming(run.id, 'start', clickedAt)
-        await followPlanRun(run)
+        await followPlanRun(run, !!request, localStorage.getItem('tripOwner'))
       }
     } catch (error: any) {
       if (homeDisposed) return
@@ -81,7 +82,7 @@ export function usePlanningRun() {
     if (event.key === PENDING_PLAN_KEY || event.key === null) refreshPendingSafely()
   }
 
-  async function followPlanRun(run: PlanningRun) {
+  async function followPlanRun(run: PlanningRun, fresh: boolean, owner: string | null) {
     observedRun.value = run
     planRunId.value = run.id
     elapsedSeconds.value = run.elapsed_seconds || 0
@@ -100,6 +101,7 @@ export function usePlanningRun() {
     await clearPendingPlan(localStorage, run.id)
     sessionStorage.removeItem('tripChat')
     message.success('旅行计划已生成并保存')
+    if (fresh && owner) stageFreshPlan(final.result, owner)
     router.push({ path: '/result', query: { trip: final.result.id } })
   }
 

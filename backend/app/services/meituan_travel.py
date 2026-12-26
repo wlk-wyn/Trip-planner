@@ -142,7 +142,7 @@ def start_query(city, query):
     if status['status'] != 'not_started': return status
     key, token = _query_key(city, query)
     _start(key, city, query, token)
-    return {'status': 'pending', 'elapsed_seconds': 0, 'retry_after_seconds': 3}
+    return {'status': 'pending', 'elapsed_seconds': 0, 'retry_after_seconds': 1}
 
 
 def retry_query(city, query):

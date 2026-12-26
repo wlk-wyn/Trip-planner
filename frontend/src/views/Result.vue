@@ -489,6 +489,7 @@ import { useRouter, useRoute } from 'vue-router'
 import message from 'ant-design-vue/es/message'
 import { visibleResource } from '@/utils/visibleResource'
 import type { TripPlan, Alternative, TripFormData, SavedTrip, TripVersion, ReferenceCandidate } from '@/types'
+import { takeFreshPlan } from '@/utils/freshPlan'
 import { createTrip, readTrip, commitTrip, tripVersions, restoreTrip, selectSavedTrip, validateTrip, weatherCheck, planChecks, tripPrep, enrichTrip, dayFixes } from '@/services/trips'
 import { useTripAssistant } from '@/composables/useTripAssistant'
 import { useTripDraft } from '@/composables/useTripDraft'
@@ -997,7 +998,7 @@ onMounted(async () => {
   const requested = typeof route.query.trip === 'string' ? route.query.trip : ''
   const id = requested || localStorage.getItem('activeTripId') || ''
   if (id) {
-    try { const trip = await readTrip(id); if (runDisposed) return; applySaved(trip) }
+    try { const trip = takeFreshPlan(id, localStorage.getItem('tripOwner') || '') ?? await readTrip(id); if (runDisposed) return; applySaved(trip) }
     catch(e: any) { loadError.value = e.message + '。请返回规划页重新打开旅行。'; return }
     // Version history is secondary; load it alongside the map instead of before it.
     void loadVersions().catch(() => { loadError.value = '行程已载入，修改记录暂时无法读取' })
