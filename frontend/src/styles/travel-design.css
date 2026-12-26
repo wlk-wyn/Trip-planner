@@ -269,6 +269,18 @@
   #app .agent-workspace .result-head { flex-wrap: wrap; }
   #app .agent-workspace .head-actions { justify-content: flex-start; }
   #app .agent-workspace .workspace-nav button { min-height: 44px; }
+  #app .agent-workspace .day-tabs { scroll-snap-type: x proximity; scroll-padding-inline: 0; }
+  #app .agent-workspace .day-tabs button {
+    flex: 1 0 calc((100% - 14px) / 3);
+    min-width: 0;
+    max-width: none;
+    align-items: center;
+    padding: 7px 1px;
+    scroll-snap-align: start;
+  }
+  #app .agent-workspace .day-tabs .tab-date { flex-direction: column; gap: 2px; line-height: 1.5; }
+  #app .agent-workspace .day-tabs .date-divider { display: none; }
+  #app .agent-workspace .day-tabs .tab-calendar { font-size: clamp(10px, 3vw, 12px); font-weight: 400; }
   #app .agent-workspace .timeline-stop { grid-template-columns: 45px 10px minmax(0, 1fr); gap: 6px; }
   #app .agent-workspace .timeline > li:not(:last-child)::before { left: 56px; }
   #app .agent-workspace .transfer, #app .agent-workspace .stop-wait { margin-left: 67px; }

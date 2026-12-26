@@ -129,7 +129,10 @@
         <section id="daily-itinerary" class="daily-itinerary" aria-label="每日行程">
           <TodayRoute v-if="!editMode && !diyMode" :days="tripPlan.days" :selected="activeDays[0]" @show="selectDay" />
           <div class="day-tabs" role="tablist" aria-label="选择旅行日期">
-            <button v-for="(day, index) in tripPlan.days" :key="index" :id="`day-tab-${index}`" type="button" role="tab" :aria-selected="activeDays[0] === index" :aria-controls="`day-${index}`" :tabindex="activeDays[0] === index ? 0 : -1" :class="{ selected: activeDays[0] === index, 'drop-target': dropDay === index }" @click="selectDay(index)" @keydown="handleDayTabKey($event, index)" @dragover="onTabDragOver($event, index)" @dragleave="dropDay === index && (dropDay = -1)" @drop="onTabDrop($event, index)"><span class="tab-date">第 {{ index + 1 }} 天 · {{ formatDayDate(day.date) }}</span></button>
+            <button v-for="(day, index) in tripPlan.days" :key="index" :id="`day-tab-${index}`" type="button" role="tab" :aria-selected="activeDays[0] === index" :aria-controls="`day-${index}`" :tabindex="activeDays[0] === index ? 0 : -1" :class="{ selected: activeDays[0] === index, 'drop-target': dropDay === index }" @click="selectDay(index)" @keydown="handleDayTabKey($event, index)" @dragover="onTabDragOver($event, index)" @dragleave="dropDay === index && (dropDay = -1)" @drop="onTabDrop($event, index)"><span class="tab-date">
+                <span>第 {{ index + 1 }} 天</span><span class="date-divider" aria-hidden="true">·</span>
+                <span class="tab-calendar">{{ formatDayDate(day.date) }}</span>
+              </span></button>
           </div>
           <div ref="dayPanels" class="day-panels" :class="[dayDirection, dayMotion ? 'motion-on' : 'motion-off']">
             <div class="day-progress" aria-hidden="true"><span :style="{ transform: `scaleX(${((activeDays[0] || 0) + 1) / tripPlan.days.length})` }"></span></div>
