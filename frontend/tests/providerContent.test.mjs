@@ -2,6 +2,17 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { providerTokens, providerUrl, officialVisitUrl, ticketOffers, ticketPriceReferences, ticketAvailabilityNotes } from '../src/utils/providerContent.ts'
 
+test('compact offers keep admission exclusions, audience, unit and supplier URL together', () => {
+  const offers = ticketOffers('[讲解服务（成人，不含门票） ¥88/人](https://i.meituan.com/demo)\n[门票（儿童，含门票） ¥30/张](https://i.meituan.com/kids)')
+  assert.equal(offers.length, 2)
+  assert.equal(offers[0].excludesAdmission, true)
+  assert.match(offers[0].title, /成人/)
+  assert.equal(offers[0].titlePrice, '¥88/人')
+  assert.equal(offers[1].excludesAdmission, false)
+  assert.equal(offers[1].titlePrice, '¥30/张')
+  assert.equal(offers[1].url, 'https://i.meituan.com/kids')
+})
+
 test('provider prices stay exact and returned platform links become clickable', () => {
   const tokens=providerTokens('门票 **￥4XX起** [查看商品](http://dpurl.cn/demo)')
   assert.equal(tokens.map(token=>token.text).join(''),'门票 ￥4XX起 查看商品')

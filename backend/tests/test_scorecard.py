@@ -36,8 +36,12 @@ class ScorecardTests(unittest.TestCase):
 
     def test_separate_cache_and_revision_and_deduplicate(self):
         rows = [sample(1), dict(sample(2), cache_policy='warm'), dict(sample(3), context=None)]
+        for enabled in (True, False):
+            row = sample(4)
+            row['context']['fast_day_trips_enabled'] = enabled
+            rows.append(row)
         report = dict(schema_version=1, public_case_file_sha256='suite',
                       sources=[dict(source_sha256_raw_bytes='abc', observations=rows)])
         lines = list(scorecard([report, report]))
-        self.assertEqual(len(lines), 5)
+        self.assertEqual(len(lines), 7)
         self.assertTrue(all('1/1' in line for line in lines[2:]))

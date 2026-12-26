@@ -323,9 +323,9 @@ async def _ticket_context(trip_id, body, owner, repo):
     if not place:
         raise HTTPException(404, '该景点已不在当前行程中，请重新打开后查询')
     city, name = current['plan']['city'], place['name']
-    query = (f'{city}{name}，{body.visit_date.isoformat()}参观。返回最多3个门票商品，'
-             '每项仅给原名、原价及单位、适用人群、包含/不含门票、Markdown购票链接。'
-             '无商品则给对应景点入口；政策价标参考，未知价格不猜。不要攻略或长篇介绍。仅查询，不下单。')
+    query = (f'{city}{name}，{body.visit_date.isoformat()}参观。只查门票，不下单。最多3个商品，每个只输出一行：'
+             '[商品原名（适用人群，含门票或不含门票） ¥原价/单位](原始购票链接)。'
+             '保留限制条件，未知信息不猜，政策价标参考。无商品仅给对应景点入口。不要前言、攻略、图片或总结。')
     return city, query, {'version': current['version'], 'item_id': body.item_id,
                          'name': name, 'visit_date': body.visit_date.isoformat()}
 

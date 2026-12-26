@@ -215,6 +215,9 @@ class TicketApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.json()['item_id'],'public-attraction')
         city,query=upstream.await_args.args
         self.assertEqual(city,'杭州'); self.assertIn('西湖博物馆',query)
+        for field in ('每个只输出一行', '原价/单位', '适用人群', '不含门票', '原始购票链接',
+                      '未知信息不猜', '不下单', self.body['visit_date']):
+            self.assertIn(field, query)
         self.assertNotIn('南山路89号',query); self.assertNotIn('120.15',query)
         self.assertEqual(self.original,self.repo.read(self.owner,self.trip['id']))
         self.assertEqual(len(self.repo.versions(self.owner,self.trip['id'])),1)
