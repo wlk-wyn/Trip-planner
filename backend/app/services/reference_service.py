@@ -2,7 +2,6 @@
 import asyncio
 import hashlib
 import json
-import re
 from langchain_core.messages import HumanMessage, SystemMessage
 from ..models.schemas import ReferenceCandidate, ReferencePlace
 from .amap_rest import search_pois

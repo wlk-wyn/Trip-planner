@@ -41,7 +41,6 @@ export const createTrip = (plan: TripPlan, original: TripFormData, chat: ChatTur
 export const commitTrip = (id: string, version: number, plan: TripPlan, origin: string) => request<SavedTrip>('POST', `/${id}/versions`, { plan, base_version: version, origin })
 export const tripVersions = (id: string) => request<TripVersion[]>('GET', `/${id}/versions`)
 export const restoreTrip = (id: string, version: number, target: number) => request<SavedTrip>('POST', `/${id}/restore`, { base_version: version, target_version: target })
-export const savedChat = (id: string, version: number, message: string) => request<SavedTrip & { reply: string; changed: boolean; actions: string[] }>('POST', `/${id}/chat`, { message, base_version: version })
 export const analyzeReferences = (city: string, sources: ReferenceSource[]) => request<{ candidates: ReferenceCandidate[] }>('POST', '/references/analyze', { city, sources })
 export function selectSavedTrip(trip: SavedTrip) {
   sessionStorage.setItem('tripPlan', JSON.stringify(trip.plan))

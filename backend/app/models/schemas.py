@@ -1,6 +1,6 @@
 """数据模型定义"""
 
-from typing import Annotated, List, Literal, Optional, Union
+from typing import Annotated, List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator, model_validator
 from datetime import date
 import math

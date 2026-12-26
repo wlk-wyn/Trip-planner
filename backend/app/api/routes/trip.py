@@ -23,7 +23,6 @@ from ...models.schemas import (
     TripChatData,
     TripIntakeRequest,
     TripIntakeResponse,
-    ErrorResponse
 )
 from ...agents.trip_planner_agent import get_trip_planner_agent
 from ...agents.langgraph_planner import get_langgraph_planner
@@ -31,6 +30,7 @@ from ...agents.travel_agent import get_travel_agent
 from ...agents.trip_intake import interpret_trip_intake
 from ...services.schedule_validator import validate_schedule
 from ...services.model_errors import model_service_error
+from ...services.venue_routing import clear_client_routing_evidence
 from ...services.request_gate import protect_request
 
 router = APIRouter(prefix="/trip", tags=["旅行规划"], dependencies=[Depends(protect_request)])
@@ -152,15 +152,7 @@ async def plan_trip(request: TripRequest):
 async def chat_with_trip_agent(request: TripChatRequest):
     """基于当前行程连续对话；Agent 自主判断回答还是修改。"""
     plan = request.plan
-    # This legacy client payload has no repository-owned provider provenance.
-    for day in plan.days:
-        if day.schedule:
-            for segment in day.schedule.segments:
-                segment.from_endpoint=None
-                segment.to_endpoint=None
-        for place in [*day.attractions, *day.meals, *([day.hotel] if day.hotel else [])]:
-            place.parent_poi_id = None
-            place.parent_evidence = None
+    clear_client_routing_evidence(plan)
     original = request.original_request
     if not original or (original.city, original.start_date, original.end_date) != (
         plan.city, plan.start_date, plan.end_date

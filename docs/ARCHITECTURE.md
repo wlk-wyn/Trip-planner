@@ -1,6 +1,6 @@
 # 架构
 
-本页描述当前代码结构。整理日期：2026-10-22；历史实现与测量记录见[归档](archive/README.md)。
+本页描述当前代码结构。历史实现与测量记录见[归档](archive/README.md)。
 
 ## 总体结构
 
@@ -32,6 +32,12 @@ flowchart LR
 6. 冲突触发有界本地调整或模型 patch。保留明确要求，无法解决时返回带冲突的草稿，不伪装通过。
 7. 补充费用参考后，在同一事务中保存旅行结果并标记任务成功。页面通过 SSE 获取进度，断开时退回轮询。
 
+## 行程内对话
+
+默认引擎先由 `current_itinerary.py` 识别已保存的地点与路线问题。回答交通问题前会校验地点、顺序、路段和时间信息。可直接回答时跳过模型和地图调用。需要推荐或调整时继续进入 Agent。
+
+页面发起对话修改请求时传入 `preview_changes`。任务返回候选方案，用户确认后通过 `POST /api/trips/{trip_id}/runs/{run_id}/apply` 采用。服务端按任务归属和版本检查后写入。
+
 ## 修改与恢复
 
 手动编辑、DIY、Agent 修改和调整方案均携带 `base_version`。服务端重新检查约束，并校验发生变化的日期；未变日期复用服务端已有时间表，不信任客户端伪造的校验结果。版本冲突返回 409。
@@ -50,17 +56,20 @@ flowchart LR
 
 | 层次 | 代码 | 职责 |
 | --- | --- | --- |
-| 页面 | `frontend/src/views/Home.vue`、`Result.vue` | 需求输入、恢复任务、逐日阅读、地图、编辑和助手 |
-| 前端服务 | `frontend/src/services/trips.ts` | 保存接口、任务跟踪、SSE 与轮询降级 |
+| 首页 | `Home.vue`、`useTripForm.ts`、`useTripIntake.ts`、`usePlanningRun.ts` | 输入与草稿、攻略候选、预算追问、首次生成及恢复 |
+| 结果页 | `Result.vue`、`useTripDraft.ts`、`useTripAssistant.ts`、`useTripRuns.ts` | 逐日阅读、草稿编辑、对话预览和任务恢复 |
+| 前端服务 | `frontend/src/services/api.ts`、`trips.ts` | 需求解析、保存接口、SSE 与轮询降级 |
 | API | `backend/app/api/routes/saved_trips.py` | 任务、行程、版本、检查、准备清单及方案接口 |
-| Agent | `backend/app/agents/travel_agent.py` | 工具循环、证据回填、patch、有限修复 |
+| Agent | `travel_agent.py`、`planning_context.py`、`travel_tools.py`、`plan_evidence.py` | 图执行与修复、模型上下文、工具调用、地点证据与预约保护 |
 | 任务 | `planning_runs.py`、`run_leases.py`、`queue_admission.py` | 接收、租约、执行、取消和恢复 |
 | 排程 | `schedule_validator.py`、`schedule_solver.py`、`opening_hours.py` | 真实交通、约束、求解和营业时间解析 |
 | 调整 | `initial_planning.py`、`meal_timing.py`、`conflict_fix.py` | 初稿、三餐和冲突方案的有界调整 |
 | 事实与费用 | `fact_evidence.py`、`place_facts.py`、`cost_breakdown.py`、`hotel_quotes.py` | 来源、刷新、参考小计与用户酒店报价 |
 | 供应商 | `amap_rest.py`、`provider_limits.py`、`request_gate.py` | 查询、共享限速与 HTTP 资源协调 |
 
-表中后端服务文件位于 `backend/app/services/`。旧规划引擎和同步接口仍存在，默认 Agent 是当前主要流程。
+页面位于 `frontend/src/views/`，以 `use` 开头的模块位于 `frontend/src/composables/`。Agent 模块位于 `backend/app/agents/`，其余后端服务位于 `backend/app/services/`。同步接口仍供旧客户端使用。
+
+新规划在取得行程 ID 前通过待处理请求恢复。已有行程的对话和优化按行程 ID 分开保存待处理任务与候选方案。页面关闭时清理本地计时器和监听器，后台任务可以继续，重新进入后再读取结果。
 
 ## 存储
 

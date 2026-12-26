@@ -260,12 +260,6 @@ export interface FactReport {
   scope_mismatch?: number
 }
 
-export interface TripPlanResponse {
-  success: boolean
-  message: string
-  data?: TripPlan
-}
-
 export interface ChatTurn {
   role: 'user' | 'assistant'
   content: string
@@ -294,17 +288,6 @@ export interface TripIntakeResponse {
   data?: TripIntakeData
 }
 
-export interface TripChatResponse {
-  success: boolean
-  message: string
-  data?: {
-    reply: string
-    plan: TripPlan
-    changed: boolean
-    actions: string[]
-  }
-}
-
 // DIY备选项
 export interface Alternative {
   poi_id?: string
@@ -321,15 +304,6 @@ export interface Alternative {
   visit_duration?: number
   recommended_dish?: string
 }
-
-export interface AlternativesResponse {
-  success: boolean
-  message: string
-  data: {
-    alternatives: Alternative[]
-  }
-}
-
 
 export interface ReferenceSource {
   id: string

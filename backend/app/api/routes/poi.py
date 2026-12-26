@@ -1,8 +1,8 @@
 """POI相关API路由"""
 
 from fastapi import APIRouter, HTTPException, Depends, Query, Path
-from pydantic import BaseModel, Field
-from typing import List, Optional
+from pydantic import BaseModel
+from typing import Optional
 from ...services.map_queries import find_places, find_detail
 from ...services.amap_rest import AMapServiceError
 from ..map_errors import map_http_error

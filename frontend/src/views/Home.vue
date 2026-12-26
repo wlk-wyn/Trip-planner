@@ -189,36 +189,30 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, watch, onMounted, onUnmounted, computed, nextTick } from 'vue'
-import { markPlanTiming } from '@/utils/planTiming'
-import { useRouter } from 'vue-router'
+import { ref, watch, computed } from 'vue'
 import message from 'ant-design-vue/es/message'
-import { interpretTripIdea, apiUrl } from '@/services/api'
-import type { ChatTurn, TripFormData, TripIntakeData, ReferenceSource, ReferenceCandidate, PlanningRun } from '@/types'
-import { applyIntakeCosts, intakeCostConditions, needsBudgetClarification } from '@/utils/intakeCosts'
+import { apiUrl } from '@/services/api'
+import type { ReferenceSource } from '@/types'
 import { lazyFeature } from '@/utils/lazyFeature'
 import { readApiJson } from '@/utils/httpResponse'
-import { runMissing } from '@/utils/serviceError'
-import { connectPlan, readPendingPlan, clearPendingPlan, PENDING_PLAN_KEY, type PendingPlan } from '@/utils/pendingPlan'
-import type { TripFormDraft } from '@/utils/tripDraft'
-import { newTripDateError, validTripDate, planningToday } from '@/utils/tripDates'
+import { planningToday } from '@/utils/tripDates'
+import { useTripForm } from '@/composables/useTripForm'
+import { useTripIntake } from '@/composables/useTripIntake'
+import { usePlanningRun } from '@/composables/usePlanningRun'
 import ReferenceCards from '@/components/ReferenceCards.vue'
 import TripLibrary from '@/components/TripLibrary.vue'
 import RunSummary from '@/components/RunSummary.vue'
-import { analyzeReferences, selectSavedTrip, startCreateRun, readCreateRun, cancelCreateRun, watchRun } from '@/services/trips'
-import type { Dayjs } from 'dayjs'
 import dayjs from 'dayjs'
 import 'dayjs/locale/zh-cn'
 
 dayjs.locale('zh-cn')
 
-const router = useRouter()
 const AdvancedTripSettings = lazyFeature(() => import('@/components/AdvancedTripSettings.vue'), '详细设置')
-const loading = ref(false)
-const pendingPlan = ref<PendingPlan | null>(null)
-const recoveryError = ref('')
-const planningStage = ref('正在规划你的旅程')
-const intakeLoading = ref(false)
+const planning = usePlanningRun()
+const {
+  loading, pendingPlan, recoveryError, planningStage, elapsedSeconds, observedRun, planRunId,
+  cancellingPlan, cancelPlanning, resumePendingIfAny, firstRouteCard
+} = planning
 const detailsOpen = ref(false)
 const detailsMounted = ref(false)
 watch(detailsOpen, open => { if (open) detailsMounted.value = true })
@@ -244,11 +238,6 @@ function chooseTravelScene(scene: typeof travelScenes[number]) {
   sceneHint.value = `草稿目的地：${formData.city}`
   document.getElementById('trip-idea')?.focus()
 }
-const tripIdea = ref('')
-const intakeHistory = ref<ChatTurn[]>([])
-const intakeResult = ref<TripIntakeData | null>(null)
-const elapsedSeconds = ref(0)
-let loadingTimer: ReturnType<typeof setInterval> | null = null
 
 // ============ 参考来源相关 ============
 
@@ -288,173 +277,18 @@ const cropEnd = ref({ x: 0, y: 0 })
 const cropHasSelection = ref(false)
 const isDragging = ref(false)
 
-const draftKey = 'tripFormDraft'
-const readDraft = (): Partial<TripFormData> & { idea_text?: string; intake_needs_budget?: boolean; intake_history?: ChatTurn[] } => {
-  try {
-    const parsed = JSON.parse(sessionStorage.getItem(draftKey) || '{}')
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
-  } catch {
-    return {}
-  }
-}
-const draft = readDraft()
-tripIdea.value = typeof draft.idea_text === 'string' ? draft.idea_text.slice(0, 1500) : ''
-const intakeNeedsBudget = ref(draft.intake_needs_budget === true)
-intakeHistory.value = Array.isArray(draft.intake_history) ? draft.intake_history
-  .filter(turn => turn && ['user', 'assistant'].includes(turn.role) && typeof turn.content === 'string')
-  .slice(-12).map(turn => ({ role: turn.role, content: turn.content.slice(0, 1500) })) : []
-const draftDate = (value: unknown): Dayjs | null =>
-  validTripDate(value) ? dayjs(value) : null
-
-const formData = reactive<TripFormDraft>({
-  city: draft.city || '',
-  start_date: draftDate(draft.start_date),
-  end_date: draftDate(draft.end_date),
-  travel_days: draft.travel_days || 1,
-  daily_start_time: draft.daily_start_time || '09:00',
-  daily_end_time: draft.daily_end_time || '20:00',
-  buffer_minutes: draft.buffer_minutes ?? 15,
-  party_size: draft.party_size ?? null,
-  room_count: draft.room_count ?? null,
-  destination_budget: draft.destination_budget ?? null,
-  budget_mode: draft.budget_mode === 'deferred' ? 'deferred' : 'active',
-  transportation: draft.transportation || '公共交通',
-  accommodation: draft.accommodation || '经济型酒店',
-  preferences: Array.isArray(draft.preferences) ? draft.preferences : [],
-  free_text_input: draft.free_text_input || '',
-  reference_type: draft.reference_type || 'none',
-  reference_content: draft.reference_content || '',
-  reference_mode: draft.reference_mode || 'flexible',
-  reference_sources: draft.reference_sources || [],
-  reference_candidates: draft.reference_candidates || []
-})
-const budgetPending = computed(() => needsBudgetClarification(formData, formData.travel_days, intakeNeedsBudget.value))
-
-const pasteText = ref('')
-const referenceSources = ref<ReferenceSource[]>(draft.reference_sources?.length ? draft.reference_sources : draft.reference_content?.trim() ? [{ id: crypto.randomUUID(), type: 'text', title: '之前的攻略', url: '', text: draft.reference_content }] : [])
-const referenceCandidates = ref<ReferenceCandidate[]>(draft.reference_candidates || [])
-const refsAnalyzing = ref(false)
-const refsError = ref('')
-let analyzedKey = ''
-const refsKey = () => JSON.stringify([formData.city, referenceSources.value])
-analyzedKey = draft.reference_candidates?.length ? refsKey() : ''
-let firstSourceWatch = true
-const rememberedCandidates = ref<ReferenceCandidate[]>(draft.reference_candidates || [])
-function addSource(text: string, title: string, type: ReferenceSource['type'], url = '') {
-  const existing = referenceSources.value.find(source => type !== 'text' && source.type === type && (url ? source.url === url : source.title === title))
-  if (existing) { existing.text = text.trim().slice(0, 15000); return }
-  if (referenceSources.value.length >= 12) { message.warning('最多添加 12 篇攻略'); return }
-  referenceSources.value.push({ id: crypto.randomUUID(), type, title, url, text: text.trim().slice(0, 15000) })
-}
-function addPastedSource() {
-  if (!pasteText.value.trim()) return
-  if (referenceSources.value.length >= 12) { message.warning('最多添加 12 篇攻略'); return }
-  addSource(pasteText.value, `攻略 ${referenceSources.value.length + 1}`, 'text')
-  pasteText.value = ''
-  formData.reference_mode = formData.reference_mode === 'flexible' ? 'hybrid' : formData.reference_mode
-}
-watch(referenceSources, () => {
-  if (!firstSourceWatch) { analyzedKey = ''; referenceCandidates.value = [] }
-  firstSourceWatch = false
-  refsError.value = ''
-  formData.reference_sources = referenceSources.value
-  formData.reference_content = referenceSources.value.map(s => `【${s.title}】\n${s.text}`).join('\n\n')
-}, { deep: true, immediate: true })
-watch(referenceCandidates, value => { formData.reference_candidates = value; if (value.length) rememberedCandidates.value = JSON.parse(JSON.stringify(value)) }, { deep: true })
-watch(() => formData.city, () => { analyzedKey = ''; referenceCandidates.value = [] })
-async function prepareReferences(): Promise<boolean> {
-  if (pasteText.value.trim()) { addPastedSource(); await Promise.resolve(); if (pasteText.value.trim()) return false }
-  if (!referenceSources.value.length) return true
-  if (!formData.city.trim()) { refsError.value = '请先确认目的地城市'; return false }
-  if (analyzedKey === refsKey()) return true
-  refsAnalyzing.value = true; refsError.value = ''
-  const key = refsKey()
-  try {
-    const data = await analyzeReferences(formData.city, referenceSources.value)
-    if (key !== refsKey()) { refsError.value = '攻略或城市已变化，请重新提取'; return false }
-    referenceCandidates.value = data.candidates.map(candidate => {
-      const previous = rememberedCandidates.value.find(c => c.id === candidate.id)
-      if (!previous) return candidate
-      const place = candidate.options.find(p => p.poi_id && p.poi_id === previous.place?.poi_id)
-      return { ...candidate, priority: previous.priority, ...(place ? { place, status: 'matched' as const } : {}) }
-    })
-    analyzedKey = key
-    if (!data.candidates.length) message.info('没有提取到具体地点，原文仍会作为偏好参考')
-    return true
-  } catch(e: any) { refsError.value = e.message; return false }
-  finally { refsAnalyzing.value = false }
-}
+const form = useTripForm()
+const {
+  formData, tripIdea, intakeHistory, budgetPending, pasteText, referenceSources, referenceCandidates,
+  refsAnalyzing, refsError, addSource, addPastedSource, prepareReferences
+} = form
 const referenceBusy = computed(() => refsAnalyzing.value || extractingUrlIdx.value >= 0 || screenshots.value.some(s => s.ocrLoading || s.crops.some(c => c.ocrLoading)))
 
-const handleIdeaKeydown = (event: KeyboardEvent) => {
-  if (event.isComposing || window.matchMedia('(pointer: coarse)').matches) return
-  event.preventDefault()
-  void submitIdea()
-}
-
-const startPlanning = async () => {
-  if (intakeLoading.value || loading.value || referenceBusy.value) return
-  if (await resumePendingIfAny()) return
-  if (tripIdea.value.trim()) { await submitIdea(); return }
-  if (formData.city.trim() && formData.start_date && formData.end_date) { await handleSubmit(); return }
-  tripIdea.value = '帮我安排这次旅行。'
-  await submitIdea()
-}
-
-const submitIdea = async (suggested?: string) => {
-  const clickedAt = Date.now()
-  const content = (suggested || tripIdea.value).trim()
-  if (!content || intakeLoading.value || loading.value || referenceBusy.value) return
-  if (await resumePendingIfAny()) return
-  intakeHistory.value.push({ role: 'user', content })
-  intakeHistory.value = intakeHistory.value.slice(-12)
-  tripIdea.value = ''
-  intakeLoading.value = true
-  try {
-    const supplied = [formData.city && `目的地：${formData.city}`, formData.start_date && `出发日期：${formData.start_date.format('YYYY-MM-DD')}`, formData.end_date && `返程日期：${formData.end_date.format('YYYY-MM-DD')}`, formData.preferences.length && `偏好：${formData.preferences.join('、')}`, `交通：${formData.transportation}`, `住宿：${formData.accommodation}`, ...intakeCostConditions(formData)].filter(Boolean).join('；')
-    const history = intakeHistory.value.map(turn => ({ ...turn }))
-    if (supplied && history.length) history[history.length - 1].content += `\n已填写条件（本条新描述中的更改优先）：${supplied}`
-    const response = await interpretTripIdea(history)
-    if (!response.success || !response.data) throw new Error(response.message || '暂时无法理解需求')
-    const result = response.data
-    intakeResult.value = result
-    intakeHistory.value.push({ role: 'assistant', content: result.reply })
-    intakeHistory.value = intakeHistory.value.slice(-12)
-    formData.city = result.city || ''
-    formData.start_date = result.start_date ? dayjs(result.start_date) : null
-    formData.end_date = result.end_date ? dayjs(result.end_date) : null
-    if (result.travel_days) formData.travel_days = result.travel_days
-    formData.transportation = result.transportation || '公共交通'
-    formData.accommodation = result.accommodation || '经济型酒店'
-    formData.preferences = result.preferences
-    formData.free_text_input = result.free_text_input
-    applyIntakeCosts(formData, result)
-    if (result.budget_clarification !== undefined) intakeNeedsBudget.value = result.budget_clarification
-    if (!result.ready) return
-
-    intakeLoading.value = false
-    await handleSubmit(clickedAt)
-  } catch (error: any) {
-    intakeHistory.value.pop()
-    tripIdea.value = content
-    message.error(error.message || '暂时无法理解需求，请重试或详细设置')
-  } finally {
-    intakeLoading.value = false
-  }
-}
-
-watch([formData, intakeNeedsBudget, intakeHistory, tripIdea], () => {
-  try {
-    sessionStorage.setItem(draftKey, JSON.stringify({
-      ...formData,
-      idea_text: tripIdea.value,
-      intake_needs_budget: intakeNeedsBudget.value,
-      intake_history: intakeHistory.value,
-      start_date: formData.start_date?.format('YYYY-MM-DD') || '',
-      end_date: formData.end_date?.format('YYYY-MM-DD') || ''
-    }))
-  } catch { /* 浏览器禁用存储时仍可正常填写 */ }
-}, { deep: true, immediate: true })
+const { intakeLoading, intakeResult, handleIdeaKeydown, startPlanning, submitIdea, handleSubmit } =
+  useTripIntake(form, planning, {
+    referenceBusy, referenceOpen,
+    hasRecognizedCrop: () => screenshots.value.some(shot => shot.crops.some(crop => !!crop.ocrText))
+  })
 
 const clearAllReferences = () => {
   referenceSources.value = []
@@ -483,22 +317,6 @@ const toggleReferencePanel = () => {
   }
   referenceOpen.value = !referenceOpen.value
 }
-
-// 监听日期变化,自动计算旅行天数
-watch([() => formData.start_date, () => formData.end_date], ([start, end]) => {
-  if (start && end) {
-    const days = end.diff(start, 'day') + 1
-    if (days > 0 && days <= 30) {
-      formData.travel_days = days
-    } else if (days > 30) {
-      message.warning('旅行天数不能超过30天')
-      formData.end_date = null
-    } else {
-      message.warning('结束日期不能早于开始日期')
-      formData.end_date = null
-    }
-  }
-})
 
 // ============ URL 提取 ============
 
@@ -726,181 +544,6 @@ const runWholeOCR = async (shotIdx: number) => {
   finally { shot.ocrLoading = false }
 }
 
-const handleSubmit = async (clickedAt = Date.now()) => {
-  if (loading.value || referenceBusy.value) return
-  if (await resumePendingIfAny()) return
-  if (budgetPending.value) {
-    message.info('请补充预算信息，或选择“先规划，预算稍后再定”。也可以在详细设置中填写人数、房间数和目的地内全体预算。')
-    document.getElementById('trip-idea')?.focus()
-    return
-  }
-  if (!formData.city.trim()) {
-    message.error('请告诉我目的地城市')
-    return
-  }
-  if (!formData.start_date || !formData.end_date) {
-    message.error('请选择日期')
-    return
-  }
-  const dateError = newTripDateError(formData.start_date.format('YYYY-MM-DD'), formData.end_date.format('YYYY-MM-DD'), formData.travel_days)
-  if (dateError) { message.error(dateError); return }
-
-  planningStage.value = '正在提取攻略地点'
-  if (pasteText.value.trim() || referenceSources.value.length) referenceOpen.value = true
-  if (!await prepareReferences()) { referenceOpen.value = true; return }
-  if (referenceCandidates.value.some(c => c.priority === 'required' && c.status !== 'matched')) {
-    referenceOpen.value = true
-    message.warning('请先确认必去地点的地图匹配，或改为可选')
-    return
-  }
-  // 自动判断参考来源类型
-  if (formData.reference_content && formData.reference_content.trim()) {
-    formData.reference_type = screenshots.value.some(shot => shot.crops.some(crop => !!crop.ocrText)) ? 'screenshot' : 'url'
-  }
-
-  const requestData: TripFormData = {
-    city: formData.city,
-    start_date: formData.start_date.format('YYYY-MM-DD'),
-    end_date: formData.end_date.format('YYYY-MM-DD'),
-    travel_days: formData.travel_days,
-    daily_start_time: formData.daily_start_time,
-    daily_end_time: formData.daily_end_time,
-    buffer_minutes: formData.buffer_minutes,
-    party_size: formData.party_size,
-    room_count: formData.room_count,
-    destination_budget: formData.destination_budget,
-    budget_mode: formData.budget_mode,
-    transportation: formData.transportation,
-    accommodation: formData.accommodation,
-    preferences: formData.preferences,
-    free_text_input: formData.free_text_input,
-    reference_type: formData.reference_type,
-    reference_content: formData.reference_content,
-    reference_mode: formData.reference_mode,
-    reference_sources: referenceSources.value,
-    reference_candidates: referenceCandidates.value
-  }
-
-  await runPlanning(requestData, clickedAt)
-}
-
-const planRunId = ref('')
-const observedRun = ref<PlanningRun | null>(null)
-const cancellingPlan = ref(false)
-let homeDisposed = false
-
-function stopPlanningUi() {
-  if (loadingTimer) clearInterval(loadingTimer)
-  loadingTimer = null
-  loading.value = false
-  planRunId.value = ''
-  cancellingPlan.value = false
-}
-
-function refreshPendingPlan() {
-  pendingPlan.value = readPendingPlan(localStorage)
-}
-
-async function runPlanning(request: TripFormData | null, clickedAt?: number) {
-  if (loading.value || homeDisposed) return
-  loading.value = true
-  observedRun.value = null
-  recoveryError.value = ''
-  planningStage.value = request ? '正在提交规划需求' : '正在连接上次规划'
-  elapsedSeconds.value = 0
-  loadingTimer = setInterval(() => elapsedSeconds.value += 1, 1000)
-  try {
-    const run = await connectPlan(localStorage, request, { read: readCreateRun, submit: startCreateRun }, () => crypto.randomUUID())
-    if (run && !homeDisposed) {
-      if (clickedAt) markPlanTiming(run.id, 'start', clickedAt)
-      await followPlanRun(run)
-    }
-  } catch (error: any) {
-    if (homeDisposed) return
-    refreshPendingSafely()
-    if (runMissing(error) && pendingPlan.value?.accepted) {
-      await clearPendingPlan(localStorage, pendingPlan.value.id)
-      pendingPlan.value = null
-      message.warning('上次规划记录已不存在，请重新提交需求。')
-    } else {
-      recoveryError.value = pendingPlan.value ? '暂时无法确认上次规划的状态，请恢复连接后继续查看。系统会沿用原需求，不会另开一份规划。' : recoveryError.value
-      message.error(error.message || '暂时无法连接规划服务，请稍后继续查看')
-    }
-  } finally {
-    refreshPendingSafely()
-    stopPlanningUi()
-  }
-}
-
-function refreshPendingSafely() {
-  try { refreshPendingPlan() }
-  catch (error: any) { recoveryError.value = error.message || '无法读取浏览器恢复记录' }
-}
-
-async function resumePendingIfAny(): Promise<boolean> {
-  if (loading.value) return true
-  try { refreshPendingPlan() }
-  catch (error: any) { recoveryError.value = error.message || '无法读取浏览器恢复记录'; return true }
-  if (!pendingPlan.value) { recoveryError.value = ''; return false }
-  await runPlanning(null)
-  return true
-}
-
-function pendingStorageChanged(event: StorageEvent) {
-  if (event.key === PENDING_PLAN_KEY || event.key === null) refreshPendingSafely()
-}
-
-async function followPlanRun(run: PlanningRun) {
-  observedRun.value = run
-  planRunId.value = run.id
-  elapsedSeconds.value = run.elapsed_seconds || 0
-  planningStage.value = run.stage
-  const final = await watchRun(run.id, () => readCreateRun(run.id), latest => {
-    observedRun.value = latest
-    planningStage.value = latest.stage || planningStage.value
-  }, () => homeDisposed)
-  if (homeDisposed) return
-  if (final.status !== 'succeeded' || !final.result) {
-    await clearPendingPlan(localStorage, run.id)
-    throw new Error(final.error || (final.status === 'cancelled' ? '已取消生成' : '生成未完成，请稍后重试'))
-  }
-  selectSavedTrip(final.result)
-  markPlanTiming(run.id, 'complete')
-  await clearPendingPlan(localStorage, run.id)
-  sessionStorage.removeItem('tripChat')
-  message.success('旅行计划已生成并保存')
-  router.push({ path: '/result', query: { trip: final.result.id } })
-}
-
-const firstRouteCard = ref<HTMLElement | null>(null)
-watch(() => observedRun.value?.route_preview?.ready_at, async preview => {
-  const id = observedRun.value?.id
-  if (!preview || !id) return
-  await nextTick()
-  if (!homeDisposed && firstRouteCard.value && observedRun.value?.id === id) {
-    firstRouteCard.value.scrollIntoView({ block: 'nearest', behavior: 'instant' })
-    markPlanTiming(id, 'preview')
-  }
-}, { flush: 'post' })
-
-async function cancelPlanning() {
-  if (!planRunId.value) return
-  cancellingPlan.value = true
-  try { await cancelCreateRun(planRunId.value) }
-  catch (e: any) { message.error(e.message); cancellingPlan.value = false }
-}
-
-// A generation keeps running on the server; reattach after a refresh or navigation.
-onMounted(async () => {
-  window.addEventListener('storage', pendingStorageChanged)
-  await resumePendingIfAny()
-})
-
-onUnmounted(() => {
-  homeDisposed = true
-  window.removeEventListener('storage', pendingStorageChanged)
-  if (loadingTimer) clearInterval(loadingTimer)
-})
 </script>
 
 <style scoped>
@@ -1750,4 +1393,3 @@ onUnmounted(() => {
   .starter-chip:not(:disabled):hover, .idea-send.ant-btn:not(:disabled):hover { transform: none; }
 }
 </style>
-

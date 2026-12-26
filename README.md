@@ -2,12 +2,13 @@
 
 把自然语言需求和收藏攻略转成可查看、可修改、可恢复的逐日行程。模型选择地点与建议停留，程序用地图证据和时间约束检查安排是否合理。
 
-当前是用于求职展示与实际体验的本地项目。具备完整规划和修改流程，尚未完成公开生产部署验收；未知交通、开放时间、票种或费用会明确提示，不能当作预订保证。
+[打开旅行助手](https://trip-planner-5us.pages.dev/) · [发布记录与使用边界](docs/STATUS.md)
 
 ## 主要功能
 
 - **规划旅行**：自然语言输入、详细设置、攻略正文/链接/截图来源，以及必去、可选、忽略地点。
-- **阅读路线**：每日卡片、时间线、地点与地图对应、明暗模式和可关闭动效。
+- **阅读路线**：每日卡片、时间线、地点与地图对应、明暗模式，动效跟随系统偏好。
+- **追问路线**：直接问“从酒店到雷峰塔怎么走”，查看已排行程的途经点和分段交通。
 - **按需修改**：景点、餐厅、酒店的编辑与替换，询问助手，方案前后对比，版本保存与撤销。
 - **检查安排**：真实交通、缓冲、三餐、固定预约和入场时段；冲突时预览提前出发、换序与可选跨日调整。
 - **准备出行**：费用参考、用户住宿报价、部分官方政策来源、准备清单和导出。
@@ -33,7 +34,7 @@
 ```powershell
 cd backend
 python -m venv venv
-.\venv\Scripts\python.exe -m pip install -r requirements.txt
+.\venv\Scripts\python.exe -X utf8 -m pip install -r requirements.txt -c constraints-demo.txt
 .\venv\Scripts\python.exe -X utf8 -m uvicorn app.api.main:app --host 127.0.0.1 --port 8000
 ```
 
@@ -47,7 +48,7 @@ npm run dev
 
 打开 `http://127.0.0.1:5173/`。API 文档位于 `http://127.0.0.1:8000/docs`；后端需要能访问已配置的模型和地图服务。
 
-依赖和环境已准备时可运行 `./scripts/start-demo.ps1` 一键启动并检查。Docker Compose、邀请访问、持久卷和手动容器验收配置见[运行说明](docs/RUNNING.md#可部署演示配置)；本机未完成容器或公网验收。离线 API 闭环与五分钟流程见[演示说明](docs/DEMO.md)。
+依赖和环境已准备时可运行 `./scripts/start-demo.ps1` 一键启动并检查。Docker Compose、邀请访问、持久卷和容器验收配置见[运行说明](docs/RUNNING.md#可部署演示配置)。离线 API 验收与五分钟流程见[演示说明](docs/DEMO.md)。
 
 ## 文档与验证
 

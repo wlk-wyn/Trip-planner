@@ -3,7 +3,6 @@ import type { RouteLeg, RouteSegment } from '@/types'
 const RIDES = ['subway', 'bus', 'rail']
 
 export const modeLabel = (mode: string) => ({ walking: '步行', driving: '自驾', transit: '公共交通' }[mode] || mode)
-export const hasRide = (segment: RouteSegment) => !!segment.legs?.some(leg => RIDES.includes(leg.kind))
 export const distanceText = (meters: number) => meters < 1000 ? `${meters} m` : `${(meters / 1000).toFixed(1)} km`
 
 /** "地铁8号线 → 2号线内环" for transit plans; otherwise the travel mode. */

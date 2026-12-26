@@ -1,31 +1,19 @@
-"""
-LangGraph 多智能体旅行规划系统
-ReAct 架构: Agent ←→ Tools 循环，观察-推理-行动，直到完成任务
-Graph: START → AttractionReAct → WeatherReAct → HotelReAct → Planner → END
-       每个 ReAct 节点内部: agent ⇄ tools (条件循环)
-"""
+"""备用 LangGraph 规划器。并行查询景点、天气、酒店和餐饮，再生成并核对行程。"""
 
 import os
 import asyncio
 import json
 import math
 import re
-import shutil
-import sys
-from pathlib import Path
 from datetime import date, timedelta
-from typing import TypedDict, List, Optional, Annotated, Literal
+from typing import TypedDict, List, Optional
 from langgraph.graph import StateGraph, START, END
-from langgraph.graph.message import add_messages
-from langgraph.prebuilt import ToolNode, tools_condition
-from langgraph.checkpoint.memory import MemorySaver
 from langchain_openai import ChatOpenAI
-from langchain_core.messages import HumanMessage, SystemMessage, AIMessage, BaseMessage, ToolMessage
-from langchain_mcp_adapters.client import MultiServerMCPClient
+from langchain_core.messages import HumanMessage, SystemMessage
 from ..config import get_settings
 from ..models.schemas import TripRequest, TripPlan, Location, Meal
 from ..services.place_facts import apply_provider_facts, AMAP_MEAL_SOURCE, AMAP_HOTEL_SOURCE
-from ..services.restaurant_candidates import automatic_restaurant, suitable_restaurant
+from ..services.restaurant_candidates import automatic_restaurant
 from ..services.meal_service import meal_service
 from ..services.observability import call_model
 from ..services.amap_rest import get_forecast, search_pois, search_nearby_restaurants, hotel_candidates
@@ -34,7 +22,7 @@ from ..services.amap_rest import get_forecast, search_pois, search_nearby_restau
 # ============ State ============
 
 class PlannerState(TypedDict):
-    """顶层状态: 4个阶段的输入输出"""
+    """并行查询节点与规划节点共享的状态。"""
     # 输入
     city: str
     start_date: str
@@ -51,40 +39,9 @@ class PlannerState(TypedDict):
     weather_info: str
     hotels_info: str
     restaurants_info: str
-    # ReAct消息 (每个阶段独立的消息历史)
-    attraction_messages: Annotated[List[BaseMessage], add_messages]
-    weather_messages: Annotated[List[BaseMessage], add_messages]
-    hotel_messages: Annotated[List[BaseMessage], add_messages]
     # 输出
     trip_plan_json: str
-    error: str
 
-
-# ============ System Prompts ============
-
-ATTRACTION_SYSTEM = """你是景点搜索专家。你的任务是为用户搜索指定城市的景点。
-
-**工作流程 (ReAct循环):**
-1. 分析用户需求 → 决定搜索什么关键词
-2. 调用高德地图搜索工具 → 观察返回结果
-3. 如果结果不够 → 换关键词继续搜索
-4. 如果结果充足 → 整理输出，包含每个景点的名称、地址、坐标
-
-你可以多次调用工具，直到收集到足够的景点信息。"""
-
-WEATHER_SYSTEM = """你是天气查询专家。你的任务是为用户查询指定城市的天气。
-
-**工作流程 (ReAct循环):**
-1. 调用天气工具查询指定城市
-2. 如果缺少某些日期的天气 → 继续查询
-3. 整理输出完整的天气预报"""
-
-HOTEL_SYSTEM = """你是酒店推荐专家。你的任务是为用户搜索指定城市的酒店。
-
-**工作流程 (ReAct循环):**
-1. 根据用户偏好(经济型/舒适型/豪华型)搜索酒店
-2. 如果搜索结果不理想 → 尝试不同关键词(如"快捷酒店""民宿""宾馆")
-3. 整理输出，包含酒店名称、地址、坐标、价格"""
 
 PLANNER_SYSTEM = """你是行程规划专家。根据收集到的景点、天气、酒店信息生成旅行计划JSON。
 
@@ -123,7 +80,7 @@ PLANNER_SYSTEM = """你是行程规划专家。根据收集到的景点、天气
 - 直接返回JSON,不要包wrapper,不要用驼峰命名"""
 
 
-# ============ LangGraph ReAct Planner ============
+# ============ LangGraph Planner ============
 
 def build_chat_model(model: str) -> ChatOpenAI:
     """Bounded timeout/retries so a stuck provider fails visibly instead of hanging the run."""
@@ -139,101 +96,14 @@ def build_chat_model(model: str) -> ChatOpenAI:
 
 
 class LangGraphTripPlanner:
-    """基于 LangGraph ReAct 的多智能体旅行规划器"""
+    """基于 LangGraph 的并行旅行规划器"""
 
     def __init__(self):
-        settings = get_settings()
+        get_settings()  # Load and validate runtime configuration before creating clients.
         self.llm = build_chat_model(os.getenv("LLM_MODEL_ID", "deepseek-chat"))
         # Light tasks (intake, reference extraction, recommendation ranking) may use a faster model.
         fast_model = os.getenv("LLM_FAST_MODEL_ID", "").strip()
         self.fast_llm = build_chat_model(fast_model) if fast_model else self.llm
-        self.mcp_client = None
-        self.tools = []
-        self._initialized = False
-        self._init_lock = asyncio.Lock()
-
-    async def _ensure_initialized(self):
-        if self._initialized:
-            return
-        async with self._init_lock:
-            if self._initialized:
-                return
-            settings = get_settings()
-            try:
-                local_uvx = Path(sys.executable).with_name("uvx.exe" if os.name == "nt" else "uvx")
-                uvx_command = str(local_uvx) if local_uvx.is_file() else shutil.which("uvx") or "uvx"
-                self.mcp_client = MultiServerMCPClient({
-                    "amap": {
-                        "command": uvx_command,
-                        "args": ["amap-mcp-server"],
-                        "env": {"AMAP_MAPS_API_KEY": settings.amap_api_key},
-                        "transport": "stdio"
-                    }
-                })
-                self.tools = await self.mcp_client.get_tools()
-                self._initialized = True
-                print(f"✅ LangGraph MCP 工具: {len(self.tools)} 个")
-            except Exception as e:
-                print(f"⚠️ MCP 加载失败: {e}")
-                self.tools = []
-                self._initialized = True
-
-    # ============ ReAct 搜索节点 (内部循环) ============
-
-    def _make_search_subgraph(self, system_prompt: str, result_key: str):
-        """
-        创建 ReAct 搜索子图: agent ⇄ tools 循环
-        使用 ToolNode + tools_condition 实现标准 ReAct 模式
-
-        ┌─────────┐    has tool_calls    ┌───────┐
-        │  agent  │ ─────────────────→   │ tools │
-        │ (LLM)   │ ←─────────────────   │       │
-        └─────────┘    return result      └───────┘
-             │
-        no tool_calls → 提取结果到 state[result_key]
-        """
-        # 子图状态
-        class SubState(TypedDict):
-            messages: Annotated[List[BaseMessage], add_messages]
-
-        llm_with_tools = self.llm.bind_tools(self.tools) if self.tools else self.llm
-
-        async def agent_node(state: SubState) -> dict:
-            response = await call_model(llm_with_tools,
-                [SystemMessage(content=system_prompt)] + state["messages"]
-            )
-            return {"messages": [response]}
-
-        workflow = StateGraph(SubState)
-        workflow.add_node("agent", agent_node)
-
-        if self.tools:
-            workflow.add_node("tools", ToolNode(self.tools))
-            workflow.add_edge(START, "agent")
-            workflow.add_conditional_edges(
-                "agent",
-                tools_condition,  # 内置: 有 tool_calls → "tools", 否则 → END
-            )
-            workflow.add_edge("tools", "agent")  # 工具结果返回agent继续推理
-        else:
-            workflow.add_edge(START, "agent")
-            workflow.add_edge("agent", END)
-
-        return workflow.compile()
-
-    async def _run_react_search(self, subgraph, initial_message: str) -> str:
-        """运行 ReAct 子图，提取最终文本结果"""
-        try:
-            result = await subgraph.ainvoke({"messages": [HumanMessage(content=initial_message)]})
-            messages = result.get("messages", [])
-            # 提取最后一条 AI 消息的内容作为结果
-            for msg in reversed(messages):
-                if isinstance(msg, AIMessage) and msg.content:
-                    return msg.content
-            return str(messages[-1].content) if messages else ""
-        except Exception as e:
-            print(f"   ReAct 搜索异常: {e}")
-            return ""
 
     # ============ 顶层 Graph Nodes ============
 
@@ -450,7 +320,7 @@ class LangGraphTripPlanner:
 
     async def plan_trip_async(self, request: TripRequest) -> TripPlan:
         print(f"\n{'='*60}")
-        print(f"🚀 [LangGraph ReAct] {request.city} | {request.travel_days}天")
+        print(f"🚀 [LangGraph] {request.city} | {request.travel_days}天")
         print(f"{'='*60}")
 
         graph = self._build_graph()
@@ -466,8 +336,7 @@ class LangGraphTripPlanner:
             "reference_content": request.reference_content or "",
             "reference_mode": request.reference_mode or "flexible",
             "attractions_info": "", "weather_info": "", "hotels_info": "", "restaurants_info": "",
-            "attraction_messages": [], "weather_messages": [], "hotel_messages": [],
-            "trip_plan_json": "", "error": "",
+            "trip_plan_json": "",
         }
 
         try:
@@ -476,7 +345,7 @@ class LangGraphTripPlanner:
             self._ground_selected_places(trip_plan, result)
             from ..services.meal_windows import protected_meal_ids
             await self._align_meals_to_route(trip_plan, protected_ids=protected_meal_ids(trip_plan, request), request=request)
-            print("✅ [LangGraph ReAct] 规划完成!")
+            print("✅ [LangGraph] 规划完成!")
             return trip_plan
         except Exception as e:
             print(f"❌ 失败: {e}")
@@ -732,10 +601,6 @@ def _distance_km(first: Location, second: Location) -> float:
     dlng = math.radians(second.longitude - first.longitude)
     value = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlng / 2) ** 2
     return 12742 * math.asin(min(1, math.sqrt(value)))
-
-
-def _suitable_restaurant(name: str, meal_type: str) -> bool:
-    return suitable_restaurant(name, meal_type)
 
 
 def _restaurant_score(poi: dict, anchor: Location, meal_type: str) -> float:
@@ -1080,84 +945,6 @@ def _normalize_meal(m: dict, default_day: int = 0) -> dict:
         "estimated_cost": cost
     }
 
-
-def _parse_alt_json(text: str, city: str, item_type: str) -> list:
-    """解析备选项JSON，容错处理单引号等格式问题"""
-    import json as _json
-    try:
-        # 提取JSON数组/对象
-        if "[" in text and "]" in text:
-            s, e = text.find("["), text.rfind("]") + 1
-            raw = text[s:e]
-        elif "{" in text:
-            s, e = text.find("{"), text.rfind("}") + 1
-            raw = text[s:e]
-        else:
-            raw = ""
-
-        # 尝试标准解析
-        try:
-            parsed = _json.loads(raw)
-        except _json.JSONDecodeError:
-            # 修复常见问题: 单引号→双引号
-            import re
-            fixed = re.sub(r"'([^']*)':", r'"\1":', raw)  # 'key': → "key":
-            fixed = re.sub(r":\s*'([^']*)'", r': "\1"', fixed)   # : 'value' → : "value"
-            try:
-                parsed = _json.loads(fixed)
-            except _json.JSONDecodeError:
-                # 最后尝试: 逐行提取name字段
-                return _extract_alt_by_regex(text, city, item_type)
-
-        # 标准化
-        if isinstance(parsed, list):
-            items = parsed
-        elif isinstance(parsed, dict):
-            items = parsed.get("alternatives", parsed.get("items", parsed.get("results", [parsed])))
-            if isinstance(items, dict):
-                items = [items]
-        else:
-            items = []
-
-        result = []
-        for item in items:
-            if isinstance(item, dict):
-                loc = _normalize_location(item.get("location", item.get("coordinate", item.get("coord"))))
-                result.append({
-                    "name": item.get("name", item.get("title", "")),
-                    "address": item.get("address", item.get("addr", f"{city}市")),
-                    "location": loc,
-                    "category": item.get("category", item.get("type", "")),
-                    "rating": item.get("rating", item.get("rate")),
-                    "reason": item.get("reason", item.get("description", f"位于{city}，与行程路线契合")),
-                    "estimated_cost": int(item.get("estimated_cost", item.get("price", item.get("cost", 0))) or 0),
-                    "visit_duration": int(item.get("visit_duration", item.get("duration", 120)) or 120) if item_type == "attraction" else None,
-                    "recommended_dish": item.get("recommended_dish", item.get("specialty", "")) if item_type == "meal" else None,
-                })
-        return result[:5] if result else []
-    except Exception as e:
-        print(f"⚠️ 备选JSON解析失败: {e}")
-        return []
-
-def _extract_alt_by_regex(text: str, city: str, item_type: str) -> list:
-    """正则兜底提取备选项"""
-    import re
-    result = []
-    # 匹配 "name": "xxx" 或 'name': 'xxx' 或 name: xxx
-    names = re.findall(r'''["']?name["']?\s*[:=]\s*["']([^"']+)["']''', text)
-    addresses = re.findall(r'''["']?address["']?\s*[:=]\s*["']([^"']+)["']''', text)
-    reasons = re.findall(r'''["']?reason["']?\s*[:=]\s*["']([^"']+)["']''', text)
-    for i, name in enumerate(names[:5]):
-        result.append({
-            "name": name,
-            "address": addresses[i] if i < len(addresses) else f"{city}市",
-            "location": {"longitude": 0.0, "latitude": 0.0},
-            "reason": reasons[i] if i < len(reasons) else f"位于{city}，与行程路线契合",
-            "estimated_cost": 0,
-            "visit_duration": 120 if item_type == "attraction" else None,
-            "recommended_dish": "" if item_type == "meal" else None,
-        })
-    return result
 
 def _normalize_location(loc) -> dict:
     """规范化坐标: [lng, lat] 或 {lng/lat} 或 {longitude/latitude}"""

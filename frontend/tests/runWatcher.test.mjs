@@ -4,7 +4,6 @@ import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import ts from 'typescript'
 import { TripServiceError, runWatchRejected, runMissing } from '../src/utils/serviceError.ts'
-import { parse } from '@vue/compiler-sfc'
 
 // Execute the production watcher with controlled transport and timers.
 const source = ts.createSourceFile('trips.ts', readFileSync(new URL('../src/services/trips.ts', import.meta.url),'utf8'), ts.ScriptTarget.Latest,true)
@@ -52,9 +51,10 @@ test('a disposed page receives no late stream update or polling result',async()=
   assert.equal(h.signals[0].aborted,true)
 })
 
-const {descriptor}=parse(readFileSync(new URL('../src/views/Result.vue',import.meta.url),'utf8'))
-const resultSource=ts.createSourceFile('result.ts',descriptor.scriptSetup.content,ts.ScriptTarget.Latest,true)
-const awaitRun=resultSource.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='awaitRun')
+const resultSource = ts.createSourceFile('useTripRuns.ts',
+  readFileSync(new URL('../src/composables/useTripRuns.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true)
+const composable = resultSource.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === 'useTripRuns')
+const awaitRun = composable.body.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === 'awaitRun')
 const resultCode=ts.transpileModule(awaitRun.getText(resultSource),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText
 test('result page releases its busy state and retains only recoverable task identities',async()=>{
   for(const status of [401,403,404,410]) {

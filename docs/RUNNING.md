@@ -1,6 +1,6 @@
 # 本地运行与排错
 
-以下操作以仓库根目录和 Windows PowerShell 为起点。当前项目没有经过公网部署验收。
+以下操作以仓库根目录和 Windows PowerShell 为起点。线上版本和验收范围见[项目状态](STATUS.md)。
 
 ## 配置
 
@@ -21,7 +21,7 @@
 ```powershell
 cd backend
 python -m venv venv
-.\venv\Scripts\python.exe -m pip install -r requirements.txt
+.\venv\Scripts\python.exe -X utf8 -m pip install -r requirements.txt -c constraints-demo.txt
 .\venv\Scripts\python.exe -X utf8 -m uvicorn app.api.main:app --host 127.0.0.1 --port 8000
 ```
 
@@ -140,7 +140,7 @@ npm run dev
 
 已提供根目录 `compose.demo.yml`、`deploy/Dockerfile.backend`、`deploy/Dockerfile.frontend` 和 `deploy/nginx.conf`。前端同源代理、SPA 回退、SSE 不缓冲、后端 `/ready` 启动依赖及持久化 `trip-data` 卷已写入配置。后端只有一个工作进程、不发布宿主机端口；网页默认绑定 `127.0.0.1:8080`，所有网页和 API 都继承邀请访问认证。Docker 构建上下文排除环境文件、用户数据库及认证文件。配置参考 [Compose 就绪依赖](https://docs.docker.com/compose/how-tos/startup-order/)、[构建上下文排除](https://docs.docker.com/build/concepts/context/#dockerignore-files)、[Nginx 认证](https://nginx.org/en/docs/http/ngx_http_auth_basic_module.html)和[代理缓冲](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffering)。
 
-前提：目标机器已安装 Docker Engine/Desktop 和 Compose 插件。当前开发机没有 Docker，本轮没有构建或启动容器；以下是已准备、待容器环境验收的配置。
+前提：目标机器已安装 Docker Engine/Desktop 和 Compose 插件。下列配置用于独立运行容器演示，自动验收范围见[项目状态](STATUS.md)。
 
 首次准备（PowerShell，仓库根目录）：
 
@@ -170,7 +170,7 @@ docker compose --env-file deploy/.env -f compose.demo.yml up -d --build --wait -
 
 `.github/workflows/checks.yml` 在 `master` 的代码 push/PR 和手动触发时执行：Linux/Python 3.12 全新安装与 `pip check`、后端离线回归、隔离演示、Node 24 前端回归和类型/构建/包体积检查。纯文档更新跳过自动检查；同分支新任务取消过时检查。
 
-`.github/workflows/demo-containers.yml` 对相关代码、部署配置的 push/PR 及手动触发执行容器构建、匿名访问拦截、就绪、SPA 刷新和 SQLite 备份检查。均使用可丢弃的假凭据，不调用真实供应商。2026-10-26 仅完成本地工作流配置，尚未推送或运行 GitHub Actions/容器。Render 若要等待 CI 通过再部署，还需在平台选择相应自动部署条件；当前没有更改平台设置，不能把工作流配置视为发布门禁已生效。
+`.github/workflows/demo-containers.yml` 对相关代码、部署配置的 push/PR 及手动触发执行容器构建、匿名访问拦截、就绪、SPA 刷新和 SQLite 备份检查。均使用可丢弃的假凭据，不调用真实供应商。运行记录见[项目状态](STATUS.md)。Render 若要等待 CI 通过再部署，还需在平台选择相应自动部署条件；当前没有更改平台设置，不能把工作流配置视为发布门禁已生效。
 
 两个工作流已用官方 actionlint 1.7.12 完成本地语法/表达式检查（未启用外部 ShellCheck/Pyflakes）。该检查不执行工作流，不替代真实 Linux 安装或镜像构建。
 

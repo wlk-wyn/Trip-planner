@@ -7,7 +7,7 @@ can impersonate it. Other places retain explicitly labelled coordinate routing.
 import asyncio
 from datetime import datetime, timezone, date
 
-from ..models.schemas import RouteEndpoint, Location
+from ..models.schemas import RouteEndpoint, Location, TripPlan
 from .amap_rest import place_detail
 from .visitor_access import matching_policy, CHINA
 
@@ -18,6 +18,21 @@ GATES = {
     'entrance': dict(poi_id='B000A84GDN', name='故宫博物院-午门', label='午门', bounds=(116.3965,39.9130,116.3980,39.9142)),
     'exit': dict(poi_id='B000A9PISW', name='故宫博物院-神武门', label='神武门', bounds=(116.3960,39.9218,116.3976,39.9229)),
 }
+
+
+def clear_client_routing_evidence(plan: TripPlan) -> None:
+    """Client imports cannot establish provider-verified gates or parent venues."""
+    for day in plan.days:
+        if day.schedule:
+            for segment in day.schedule.segments:
+                segment.from_endpoint = None
+                segment.to_endpoint = None
+        places = [*day.attractions, *day.meals]
+        if day.hotel:
+            places.append(day.hotel)
+        for place in places:
+            place.parent_poi_id = None
+            place.parent_evidence = None
 
 
 class GateUnavailable(RuntimeError):

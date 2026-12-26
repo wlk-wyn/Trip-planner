@@ -476,23 +476,23 @@
 </template>
 
 <script setup lang="ts">
-import { dayGatePoints, endpointCoordinates } from '@/utils/routingPoints'
+import { dayGatePoints } from '@/utils/routingPoints'
 import RunSummary from '@/components/RunSummary.vue'
 import EditPreview from '@/components/EditPreview.vue'
 import { arrangementChangedDates, hasDraftChanges } from '@/utils/editPreview'
 import { useDraftGuard } from '@/utils/draftGuard'
 import { readApiJson } from '@/utils/httpResponse'
 import { forecastDisplay } from '@/utils/forecast'
-import type { PlanningRun, WeatherAdvice, WeatherCandidate, PlanIssue, TripPrep, FixProposal } from '@/types'
+import type { WeatherAdvice, WeatherCandidate, PlanIssue, TripPrep, FixProposal } from '@/types'
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import message from 'ant-design-vue/es/message'
 import { visibleResource } from '@/utils/visibleResource'
-import type { TripPlan, Alternative, ChatTurn, TripFormData, SavedTrip, TripVersion, ReferenceCandidate } from '@/types'
-import { createTrip, readTrip, commitTrip, tripVersions, restoreTrip, selectSavedTrip, validateTrip, startRun, readRun, listRuns, cancelRun, watchRun, weatherCheck, planChecks, tripPrep, enrichTrip, dayFixes } from '@/services/trips'
-import { runMissing, runWatchRejected } from '@/utils/serviceError'
-import { applyChatProposal } from '@/services/trips'
-import { proposalImpact } from '@/utils/proposalImpact'
+import type { TripPlan, Alternative, TripFormData, SavedTrip, TripVersion, ReferenceCandidate } from '@/types'
+import { createTrip, readTrip, commitTrip, tripVersions, restoreTrip, selectSavedTrip, validateTrip, weatherCheck, planChecks, tripPrep, enrichTrip, dayFixes } from '@/services/trips'
+import { useTripAssistant } from '@/composables/useTripAssistant'
+import { useTripDraft } from '@/composables/useTripDraft'
+import { dayFlow, visibleMeals, dayFare, orderedStops, drawDayRoutes } from '@/utils/dayPresentation'
 import DayTimeline from '@/components/DayTimeline.vue'
 import PlaceThumbnail from '@/components/PlaceThumbnail.vue'
 import CostInput from '@/components/CostInput.vue'
@@ -500,7 +500,7 @@ import TripCostPanel from '@/components/TripCostPanel.vue'
 import PlaceFactsPanel from '@/components/PlaceFactsPanel.vue'
 import type { CostReport, FactReport } from '@/types'
 import type { TripAdmissions } from '@/types/admission'
-import DayArrange, { VISIT_MIME } from '@/components/DayArrange.vue'
+import DayArrange from '@/components/DayArrange.vue'
 import WeatherAdvicePanel from '@/components/WeatherAdvicePanel.vue'
 import TripPrepPanel from '@/components/TripPrepPanel.vue'
 import AgentPanel from '@/components/AgentPanel.vue'
@@ -534,28 +534,12 @@ const savedVersion = ref(1)
 const savedRequest = ref<TripFormData | undefined>()
 const versions = ref<TripVersion[]>([])
 const workspaceView = ref<'daily' | 'budget' | 'prep' | 'history'>('daily')
+let runDisposed = false
 const saving = ref(false)
 const loadError = ref('')
 const lastSummary = ref<string[]>([])
 
 const tripPlan = ref<TripPlan | null>(null)
-const visibleMeals = (day: TripPlan['days'][number]) => day.meals.filter(meal => (meal.restaurant || meal.name || '').trim())
-const dayFlow = (day: TripPlan['days'][number]) => {
-  const stops: { type: string; kicker: string; label: string; image?: string }[] = []
-  const meal = (type: string) => visibleMeals(day).find(item => item.type === type)
-  const addMeal = (type: string, kicker: string) => {
-    const item = meal(type)
-    if (item) stops.push({ type: 'meal', kicker, label: item.restaurant || item.name, image: item.image_url })
-  }
-  addMeal('breakfast', '早餐')
-  const lunchAfter = Math.ceil(day.attractions.length / 2)
-  day.attractions.forEach((item, index) => {
-    stops.push({ type: 'attraction', kicker: `景点 ${index + 1}`, label: item.name, image: item.image_url })
-    if (index + 1 === lunchAfter) addMeal('lunch', '午餐')
-  })
-  addMeal('dinner', '晚餐')
-  return stops
-}
 const currentAssessment = computed(() => {
   if (savedId.value && checksState.value !== 'ready') return checksState.value === 'error'
     ? '当前版本的行程检查未完成，请重试检查后再确认时间安排与费用。'
@@ -571,24 +555,8 @@ const currentAssessment = computed(() => {
   if (venueConflicts.length) return `${venueConflicts.map(issue => issue.message).join('；')}。请先调整参观安排，再确认当天是否可行。`
   return '按已查询交通与建议停留时长，各天时间安排通过校验。出行前仍需确认开放时间、预约和当天交通，费用请以实际预订为准。'
 })
-const busy = computed(() => saving.value || chatLoading.value || runBusy.value)
-const agentOpen = ref(false)
-const agentLauncher = ref<HTMLButtonElement | null>(null)
 const closedPlaceDetails = ref(new Set<number>())
 const runSummaryOpen = ref(false)
-const agentPanel = ref<InstanceType<typeof AgentPanel> | null>(null)
-async function openAgent() {
-  agentOpen.value = true
-  await nextTick()
-  const input = document.getElementById('agent-input') as HTMLTextAreaElement | null
-  if (input && !input.disabled && window.matchMedia('(pointer: fine)').matches) input.focus({ preventScroll: true })
-  else document.getElementById('agent-close')?.focus({ preventScroll: true })
-}
-function closeAgent() {
-  if (!agentOpen.value) return
-  agentOpen.value = false
-  agentLauncher.value?.focus({ preventScroll: true })
-}
 function rememberPlaceDetails(event: Event, index: number) {
   const details = event.currentTarget as HTMLDetailsElement
   if (editMode.value || diyMode.value) return
@@ -613,7 +581,6 @@ function dayWeather(day: TripPlan['days'][number]) {
   return stored ? forecastDisplay({...stored,day:stored.day_weather,night:stored.night_weather,high:stored.day_temp,low:stored.night_temp}) : null
 }
 /** Sum of queried transit fares for a day (adult single tickets per Amap plan). */
-const dayFare = (day: TripPlan['days'][number]) => Math.round((day.schedule?.segments || []).reduce((total, segment) => total + (segment.fare ?? 0), 0) * 10) / 10
 // ============ 冲突调整方案 ============
 const fixDay = ref<number | null>(null)
 const fixProposals = ref<FixProposal[]>([])
@@ -816,154 +783,16 @@ const originalPlan = ref<TripPlan | null>(null)
 const protectedDraft = computed(() => (editMode.value || diyMode.value) &&
   (saving.value || hasDraftChanges(originalPlan.value, tripPlan.value)))
 const draftGuard = useDraftGuard(protectedDraft, saving)
-type AgentMessage = ChatTurn & { actions?: string[]; changed?: boolean }
-const chatMessages = ref<AgentMessage[]>([])
-const chatInput = ref('')
-const chatLoading = ref(false)
-const activeRun = ref<PlanningRun | null>(null)
-const runElapsed = ref(0)
-let runClock: number | undefined
-watch(activeRun, run => {
-  window.clearInterval(runClock)
-  runClock = undefined
-  runElapsed.value = run?.elapsed_seconds || 0
-  if (!run || !['queued', 'running'].includes(run.status)) return
-  const baseline = runElapsed.value, received = performance.now()
-  // Continue an observed duration while SSE sends only heartbeat comments.
-  runClock = window.setInterval(() => {
-    runElapsed.value = baseline + Math.floor((performance.now()-received)/1000)
-  }, 1000)
+const activeDays = ref<number[]>([0])
+const {
+  agentOpen, agentLauncher, agentPanel, openAgent, closeAgent, agentPrompts, formatAgentActions,
+  chatMessages, chatInput, chatLoading, sendAgentMessage, proposal, impact, acceptProposal, dismissProposal,
+  busy, activeRun, runBusy, runElapsed, runConnectionIssue, cancelCurrentRun, reconnectRun,
+  optimizeCurrentDay, optimizeDates
+} = useTripAssistant({
+  savedId, savedVersion, tripPlan, activeDays, saving, editMode, diyMode, lastSummary,
+  applySaved, ensureSaved, loadVersions, refreshMaps
 })
-onUnmounted(() => window.clearInterval(runClock))
-const runBusy = computed(() => !!activeRun.value && ['queued', 'running'].includes(activeRun.value.status))
-const runConnectionIssue = ref('')
-let runDisposed = false
-const pendingRunKey = () => `pendingRun:${savedId.value}`
-const proposalKey = () => `chatProposal:${savedId.value}`
-const proposal = ref<PlanningRun['result']>(null)
-const impact = computed(() => proposal.value && tripPlan.value ? proposalImpact(tripPlan.value, proposal.value.plan) : [])
-function showProposal(result: NonNullable<PlanningRun['result']>) {
-  if (!result.proposal || result.proposal.applied || result.version !== savedVersion.value) return
-  proposal.value = result
-  localStorage.setItem(proposalKey(), result.proposal.run_id)
-  agentOpen.value = true
-  void agentPanel.value?.scrollToEnd()
-}
-function dismissProposal() {
-  proposal.value = null
-  localStorage.removeItem(proposalKey())
-}
-async function acceptProposal() {
-  const id = proposal.value?.proposal?.run_id
-  if (!id || busy.value || editMode.value || diyMode.value) return
-  saving.value = true
-  try {
-    const saved = await applyChatProposal(savedId.value, id)
-    dismissProposal()
-    applySaved(saved)
-    lastSummary.value = saved.change_summary || []
-    message.success('已采用方案，可在版本记录中撤销')
-    await loadVersions()
-    await refreshMaps()
-  } catch (e: any) {
-    if (e.status === 409) {
-      dismissProposal()
-      applySaved(await readTrip(savedId.value))
-    }
-    message.error(e.message)
-  } finally { saving.value = false }
-}
-async function awaitRun(run: PlanningRun) {
-  activeRun.value = run
-  if (['queued', 'running'].includes(run.status)) {
-    const tripId = savedId.value
-    try {
-      activeRun.value = await watchRun(run.id, async () => {
-        try { const latest = await readRun(tripId, run.id); runConnectionIssue.value = ''; return latest }
-        catch (e) { runConnectionIssue.value = '连接暂时中断，正在重新连接…'; throw e }
-      }, latest => { activeRun.value = latest }, () => runDisposed)
-    } catch (error) {
-      if (runWatchRejected(error) && activeRun.value?.id === run.id) {
-        activeRun.value = null
-        runConnectionIssue.value = ''
-        const key = `pendingRun:${tripId}`
-        if (runMissing(error) && localStorage.getItem(key) === run.id) localStorage.removeItem(key)
-      }
-      throw error
-    }
-  }
-  if (runDisposed) throw new Error('页面已关闭，任务继续执行')
-  if (activeRun.value.result?.proposal && !activeRun.value.result.proposal.applied)
-    localStorage.setItem(proposalKey(), run.id)
-  localStorage.removeItem(pendingRunKey())
-  if (activeRun.value.status !== 'succeeded' || !activeRun.value.result) throw new Error(activeRun.value.error || (activeRun.value.status === 'cancelled' ? '任务已取消，原行程保留' : '任务未完成，原行程保留'))
-  return activeRun.value.result
-}
-async function beginRun(kind: 'chat' | 'optimize', value: string | string[]) {
-  const requestId = crypto.randomUUID()
-  localStorage.setItem(pendingRunKey(), requestId)
-  const run = await startRun(savedId.value, savedVersion.value, kind, value, requestId)
-  localStorage.setItem(pendingRunKey(), run.id)
-  return awaitRun(run)
-}
-async function cancelCurrentRun() {
-  if (!activeRun.value) return
-  try { activeRun.value = await cancelRun(savedId.value, activeRun.value.id) }
-  catch (e: any) { message.error(e.message) }
-}
-async function optimizeCurrentDay() {
-  if (saving.value || chatLoading.value || editMode.value || diyMode.value || !tripPlan.value) return
-  const day = tripPlan.value.days[Number(activeDays.value[0] || 0)]
-  if (!day) return
-  saving.value = true
-  try {
-    await ensureSaved()
-    await optimizeDates([day.date])
-  } catch(e: any) { if (!runDisposed) message.error(e.message) }
-  finally { saving.value = false }
-}
-/** Optimize one or more days in a single run; the result is one undoable version. */
-async function optimizeDates(dates: string[]) {
-  const result = await beginRun('optimize', dates.length === 1 ? dates[0] : dates)
-  if (runDisposed) return
-  applySaved(await readTrip(savedId.value))
-  lastSummary.value = [result.optimization?.note || '路线已检查', ...(result.change_summary || [])]
-  await loadVersions(); await refreshMaps()
-  if (result.optimization?.status === 'feasible_under_assumptions') message.success(dates.length > 1 ? '变动日期的路线已优化，可撤销' : '当天路线已优化，可撤销')
-  else message.info(result.optimization?.note || '保留原安排')
-}
-async function reconnectRun() {
-  if (!savedId.value) return
-  try {
-    const pending = localStorage.getItem(pendingRunKey())
-    const runs = await listRuns(savedId.value)
-    const previous = localStorage.getItem(proposalKey())
-    if (previous) {
-      const candidate = runs.find(item => item.id === previous) || await readRun(savedId.value, previous)
-      if (candidate.result?.proposal && !candidate.result.proposal.applied && candidate.result.version === savedVersion.value) showProposal(candidate.result)
-      else dismissProposal()
-    }
-    const run = runs.find(item => item.id === pending) || runs.find(item => ['queued', 'running'].includes(item.status))
-    if (!run) { activeRun.value = runs.find(item => item.metrics) || null; localStorage.removeItem(pendingRunKey()); return }
-    if (run.kind === 'chat') chatLoading.value = true
-    else saving.value = true
-    const result = await awaitRun(run)
-    if (result.proposal) { showProposal(result); return }
-    applySaved(await readTrip(savedId.value))
-    lastSummary.value = result.change_summary || []
-    await loadVersions(); await refreshMaps()
-    message.success('任务已完成，结果已恢复')
-  } catch(e: any) { if (!runDisposed) message.warning(e.message) }
-  finally { chatLoading.value = false; saving.value = false }
-}
-const agentPrompts = computed(() => {
-  const day = `第${(activeDays.value[0] || 0) + 1}天`
-  return [`${day}轻松一点`, `${day}附近有什么餐厅推荐？`, `${day}路上要多久？`]
-})
-const agentActionLabels: Record<string, string> = {
-  search_attractions: '景点', search_hotels: '酒店', search_restaurants: '餐厅', check_weather: '天气', read_reference: '攻略'
-}
-const formatAgentActions = (actions: string[]) => [...new Set(actions.map(action => agentActionLabels[action] || action))].join('、')
 const normalizeDayIndices = (plan: TripPlan): TripPlan => ({
   ...plan,
   days: plan.days.map((day, index) => ({ ...day, day_index: index }))
@@ -1034,41 +863,6 @@ function referenceUsage(candidate: ReferenceCandidate) {
   return candidate.priority === 'required' ? '必去 · 当前未安排，请调整' : '可选 · 本版未采用'
 }
 
-const sendAgentMessage = async (preset?: string) => {
-  const prompt = (preset ?? chatInput.value).trim()
-  if (!prompt || !tripPlan.value || proposal.value || busy.value || editMode.value || diyMode.value) return
-  agentOpen.value = true
-  chatLoading.value = true
-  const beforeMessages = [...chatMessages.value]
-  try {
-    await ensureSaved()
-    chatInput.value = ''
-    chatMessages.value.push({ role: 'user', content: prompt })
-    await nextTick()
-    void agentPanel.value?.scrollToEnd()
-    const response = await beginRun('chat', prompt)
-    if (response.proposal) {
-      chatMessages.value = beforeMessages
-      showProposal(response)
-      return
-    }
-    applySaved(await readTrip(savedId.value))
-    if (response.changed) {
-      lastSummary.value = response.change_summary || []
-      try { await loadVersions() } catch { message.warning('修改已保存，记录暂时无法读取') }
-      await refreshMaps()
-      message.success('行程已更新，可撤销上次修改')
-    }
-    await nextTick()
-    void agentPanel.value?.scrollToEnd()
-  } catch(e: any) {
-    if (runDisposed) return
-    chatMessages.value = beforeMessages
-    chatInput.value = prompt
-    message.error(e.message || '本次调整失败，原行程保留')
-  } finally { chatLoading.value = false }
-}
-
 // DIY备选项
 const altModalVisible = ref(false)
 const altLoading = ref(false)
@@ -1098,7 +892,6 @@ const addManualName = ref('')
 const addManualAddress = ref('')
 
 const activeSection = ref('overview')
-const activeDays = ref<number[]>([0])
 const selectedStop = ref('')
 const mobileMapOpen = ref(false)
 const markerLookup = new Map<string, any>()
@@ -1243,83 +1036,17 @@ const goBack = () => {
   router.push('/')
 }
 
-const refreshMaps = async () => {
+async function refreshMaps() {
   mapError.value = ''
   await nextTick()
   void initMap()
 }
 
-// 滚动到指定区域
-// ============ 草稿撤销与拖拽排列 ============
-const draftUndo = ref<string[]>([])
-let lastDraft: string | null = null
-const autoOptimize = ref(readAutoOptimize())
-function readAutoOptimize() { try { return localStorage.getItem('autoOptimizeAfterEdit') !== 'off' } catch { return true } }
-watch(autoOptimize, value => { try { localStorage.setItem('autoOptimizeAfterEdit', value ? 'on' : 'off') } catch { /* preference only */ } })
-/** Snapshot after each structural draft change; undo restores the previous snapshot. */
-function recordDraft() {
-  if (!tripPlan.value) return
-  const previous = lastDraft ?? (originalPlan.value ? JSON.stringify(originalPlan.value) : null)
-  if (previous) draftUndo.value = [...draftUndo.value.slice(-49), previous]
-  lastDraft = JSON.stringify(tripPlan.value)
-}
-function resetDraftHistory() { draftUndo.value = []; lastDraft = null }
-function undoDraft() {
-  if (saving.value) return
-  const previous = draftUndo.value.at(-1)
-  if (!previous) return
-  draftUndo.value = draftUndo.value.slice(0, -1)
-  tripPlan.value = JSON.parse(previous)
-  lastDraft = previous
-  void refreshMaps()
-}
-function onUndoKey(event: KeyboardEvent) {
-  if (!(editMode.value || diyMode.value) || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'z' || event.shiftKey) return
-  const target = event.target as HTMLElement | null
-  if (target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return
-  event.preventDefault()
-  undoDraft()
-}
-const reorderVisit = (dayIdx: number, from: number, to: number) => {
-  const list = tripPlan.value?.days[dayIdx]?.attractions
-  if (!list || to < 0 || to >= list.length) return
-  const [moved] = list.splice(from, 1)
-  list.splice(to, 0, moved)
-  draftChanged(dayIdx)
-}
-const moveVisit = (dayIdx: number, itemIdx: number, targetDay: number) => {
-  if (!tripPlan.value || dayIdx === targetDay) return
-  const source = tripPlan.value.days[dayIdx], target = tripPlan.value.days[targetDay]
-  const place = source?.attractions[itemIdx]
-  if (!place || !target) return
-  if ((tripPlan.value.ticket_bookings || []).some(b => b.status === 'recorded' && b.day_date === source.date && b.item_id === place.item_id)) { message.warning('该景点已录入预订，请先处理预订记录再跨日移动'); return }
-  if (place.locked || place.fixed_start_time || place.entry_window) { message.warning('锁定或有固定预约的景点不能移动'); return }
-  if (source.attractions.length < 2) { message.warning('每天至少保留一个景点'); return }
-  source.attractions.splice(itemIdx, 1)
-  target.attractions.push(place)
-  draftChanged(targetDay, false); draftChanged(dayIdx)
-  message.success(`已把${place.name}移到第 ${targetDay + 1} 天，保存后生效`)
-}
-const toggleVisitLock = (dayIdx: number, itemIdx: number) => {
-  const place = tripPlan.value?.days[dayIdx]?.attractions[itemIdx]
-  if (!place) return
-  place.locked = !place.locked
-  recordDraft()
-}
-const dropDay = ref(-1)
-const onTabDragOver = (event: DragEvent, index: number) => {
-  if (!(editMode.value || diyMode.value) || !event.dataTransfer?.types.includes(VISIT_MIME)) return
-  event.preventDefault()
-  dropDay.value = index
-}
-const onTabDrop = (event: DragEvent, index: number) => {
-  dropDay.value = -1
-  const raw = event.dataTransfer?.getData(VISIT_MIME)
-  if (!raw) return
-  event.preventDefault()
-  const { day, index: itemIdx } = JSON.parse(raw) as { day: number; index: number }
-  moveVisit(day, itemIdx, index)
-}
+const {
+  draftUndo, autoOptimize, resetDraftHistory, undoDraft, onUndoKey, reorderVisit, moveVisit,
+  toggleVisitLock, dropDay, onTabDragOver, onTabDrop, draftChanged
+} = useTripDraft({ tripPlan, originalPlan, editMode, diyMode, saving, refreshMaps })
+
 async function afterSaveOptimize(dates: string[]) {
   if (!autoOptimize.value || !dates.length) return
   try { await optimizeDates(dates) }
@@ -1460,15 +1187,6 @@ const startEditDraft = () => {
     editMode.value = true
     resetDraftHistory()
   }
-}
-const draftChanged = (dayIdx: number, record = true) => {
-  if (record) recordDraft()
-  const day = tripPlan.value!.days[dayIdx]
-  day.schedule = null
-  day.visit_order = []
-  day.planned_start_times = {}
-  day.route_notes = ''
-  void refreshMaps()
 }
 const applyPlace = (kind: PlaceKind, dayIdx: number, itemIdx: number, item: any) => {
   if (!tripPlan.value || saving.value || chatLoading.value) return false
@@ -1734,48 +1452,6 @@ const initMap = async () => {
   }
 }
 
-/**
- * Draw each queried segment along its real Amap path: rides solid, walks dashed.
- * Segments without a stored path fall back to a faint straight line that only shows order.
- */
-function drawDayRoutes(AMap: any, day: TripPlan['days'][number], stops: ReturnType<typeof orderedStops>) {
-  const segments = day.schedule?.segments || []
-  const byId: Record<string, [number, number]> = {}
-  for (const stop of stops) {
-    const id = stop.place.item_id || ''
-    byId[id] = byId[`${id}-start`] = byId[`${id}-end`] = [stop.place.location.longitude, stop.place.location.latitude]
-  }
-  const straight = (path: [number, number][]) => map.add(new AMap.Polyline({ path, strokeColor: '#1f1f1f', strokeWeight: 2, strokeOpacity: 0.35, strokeStyle: 'dashed' }))
-  if (!segments.length) {
-    if (stops.length > 1) straight(stops.map(stop => [stop.place.location.longitude, stop.place.location.latitude]))
-    return
-  }
-  for (const segment of segments) {
-    const path = (segment.polyline || '').split(';').map(point => point.split(',').map(Number) as [number, number]).filter(p => p.length === 2 && p.every(Number.isFinite))
-    if (segment.status === 'verified' && path.length > 1) {
-      const ride = segment.legs?.some(leg => leg.kind === 'subway' || leg.kind === 'bus' || leg.kind === 'rail')
-      map.add(new AMap.Polyline({ path, strokeColor: ride ? '#2563eb' : '#6b7280', strokeWeight: ride ? 5 : 4, strokeOpacity: 0.85,
-        strokeStyle: ride ? 'solid' : 'dashed', showDir: !!ride, lineJoin: 'round' }))
-      continue
-    }
-    const from = endpointCoordinates(segment.from_endpoint) || byId[segment.from_id || ''], to = endpointCoordinates(segment.to_endpoint) || byId[segment.to_id || '']
-    if (from && to) straight([from, to])
-  }
-}
-
-/** Stops of one day in visit order: the checked timeline when present, else attractions. */
-function orderedStops(day: TripPlan['days'][number]) {
-  const places: Record<string, { place: any; kind: 'attraction' | 'meal' | 'hotel' }> = {}
-  day.attractions.forEach((place, index) => { places[place.item_id || ''] = places[`attraction-${index}`] = { place, kind: 'attraction' } })
-  day.meals.forEach((place, index) => { places[place.item_id || ''] = places[`meal-${index}`] = places[place.type] = { place, kind: 'meal' } })
-  if (day.hotel) places[day.hotel.item_id || ''] = places.hotel = { place: day.hotel, kind: 'hotel' }
-  const items = day.schedule?.items || []
-  const ordered = items.length
-    ? items.filter(item => !item.id.endsWith('-end')).map(item => { const stop = places[item.id.replace(/-start$/, '')]; return stop ? { ...stop, timelineId: item.id } : null }).filter((stop): stop is NonNullable<typeof stop> => !!stop)
-    : day.attractions.map(place => ({ place, kind: 'attraction' as const }))
-  return ordered.filter(stop => stop.place.location?.longitude && stop.place.location?.latitude)
-}
-
 // The aside map follows the selected day; markers are swapped, the map instance is reused.
 const addAttractionMarkers = (AMap: any) => {
   const day = tripPlan.value?.days[activeDays.value[0] ?? 0]
@@ -1822,7 +1498,7 @@ const addAttractionMarkers = (AMap: any) => {
     return marker
   })
   map.add([...markers, ...gateMarkers])
-  drawDayRoutes(AMap, day, stops)
+  drawDayRoutes(map, AMap, day, stops)
   const container = map.getContainer?.()
   if (markers.length && container?.clientWidth && container?.clientHeight) map.setFitView([...markers, ...gateMarkers], false, [40, 40, 40, 40])
 }

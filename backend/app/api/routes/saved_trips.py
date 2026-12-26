@@ -13,6 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from ...models.schemas import TripPlan, TripRequest, ChatTurn, ReferenceAnalysisRequest, TripCostContext, EntryWindow, TIME_PATTERN
 from ...services.trip_repository import TripRepository, VersionConflict
 from ...services.queue_admission import QueueCapacityError
+from ...services.venue_routing import clear_client_routing_evidence
 from ...services.request_gate import protect_request
 from ...services.reference_service import analyze_references
 from ...services.schedule_validator import validate_schedule
@@ -292,14 +293,7 @@ def list_trips(owner=Depends(owner_token), repo=Depends(repository)):
 @router.post("")
 def create_trip(request: CreateTrip, owner=Depends(owner_token), repo=Depends(repository)):
     request.plan.ticket_bookings = []
-    for day in request.plan.days:
-        if day.schedule:
-            for segment in day.schedule.segments:
-                segment.from_endpoint=None
-                segment.to_endpoint=None
-        for place in [*day.attractions, *day.meals, *([day.hotel] if day.hotel else [])]:
-            place.parent_poi_id = None
-            place.parent_evidence = None
+    clear_client_routing_evidence(request.plan)
     for forecast in request.plan.weather_info:
         forecast.source='user'
         forecast.observed_at=None
