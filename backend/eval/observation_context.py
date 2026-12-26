@@ -71,6 +71,7 @@ def capture_context(case_file, *, root=REPO):
             'runtime': {'python': sys.version.split()[0], 'system': platform.system(), 'machine': platform.machine()},
             'dependencies': versions, 'dependency_scope': 'installed versions of direct constrained packages; not a complete lock',
             'engine': os.getenv('PLANNER_ENGINE', 'agent'),
+            'fast_day_trips_enabled': os.getenv('LLM_FAST_DAY_TRIPS', '').lower() == 'true',
             'model_environment_value': os.getenv('LLM_MODEL_ID') or None,
             'model_identity_scope': 'configured name only; no endpoint, credential or provider-side resolved revision'}
 

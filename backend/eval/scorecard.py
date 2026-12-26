@@ -33,6 +33,7 @@ def summarize(rows):
         '排程通过/已测': ratio('schedule_passed'),
         '参考检查通过/已测': ratio('reference_checks_passed'),
         '核实路段/已报': f"{sum(r['verified'] for r in routes)}/{total}" if total else '—',
+        '首份路线预览中位秒': mid(values('first_preview_seconds')),
         '首次进度中位秒': mid(values('first_progress_seconds')),
         '耗时样本': len(times), '中位秒': mid(times),
         'P95秒': times[math.ceil(.95 * len(times)) - 1] if len(times) >= 20 else '—',

@@ -31,6 +31,20 @@ PLAN = {
 }
 
 
+class DayTripOptionsTests(unittest.TestCase):
+    def test_requires_opt_in_and_excludes_complex_requests(self):
+        from app.agents.travel_agent import _day_trip_options
+        with patch.dict('os.environ', LLM_FAST_DAY_TRIPS='false'):
+            self.assertEqual(_day_trip_options(REQUEST, None, False), {})
+        with patch.dict('os.environ', LLM_FAST_DAY_TRIPS='true'):
+            self.assertEqual(_day_trip_options(REQUEST, None, False),
+                             {'extra_body': {'thinking': {'type': 'disabled'}}})
+            self.assertEqual(_day_trip_options(REQUEST, PLAN, False), {})
+            self.assertEqual(_day_trip_options(REQUEST, None, True), {})
+            for change in ({'travel_days': 2}, {'reference_content': '必去'}, {'reference_mode': 'strict'}):
+                self.assertEqual(_day_trip_options(REQUEST.model_copy(update=change), None, False), {})
+
+
 class FakeModel:
     def __init__(self, responses):
         self.responses = responses

@@ -202,6 +202,7 @@ async def run_one(case, repeat, timeout, repo, owner):
     request = case_request(case)
     run_id = str(uuid4())
     began, first_progress, stages = time.monotonic(), None, []
+    first_preview = None
     with usage_scope() as usage:
         jobs.start_create_run(repo, owner, request.model_dump(), run_id)
         event = jobs.subscribe(run_id)
@@ -210,6 +211,8 @@ async def run_one(case, repeat, timeout, repo, owner):
             async with asyncio.timeout(timeout):
                 while True:
                     run = await asyncio.to_thread(jobs.read_run, repo, owner, run_id)
+                    if first_preview is None and run["status"] == "running" and run.get("route_preview"):
+                        first_preview = round(time.monotonic() - began, 2)
                     if not stages or run["stage"] != stages[-1]["stage"]:
                         elapsed = round(time.monotonic()-began, 2)
                         stages.append({"stage": run["stage"], "seconds": elapsed})
@@ -240,7 +243,7 @@ async def run_one(case, repeat, timeout, repo, owner):
                 jobs.cancel_run(repo, owner, run_id)
             await asyncio.gather(task, return_exceptions=True)
         measured = usage_snapshot()['model']
-        row.update(id=case["id"], repeat=repeat, seconds=round(time.monotonic()-began, 2), first_progress_seconds=first_progress,
+        row.update(id=case["id"], repeat=repeat, seconds=round(time.monotonic()-began, 2), first_progress_seconds=first_progress, first_preview_seconds=first_preview,
                    run_metrics=jobs.read_run(repo, owner, run_id).get('metrics'),
                    case_request=request.model_dump(), case_expect=case.get("expect", {}), timeout_seconds=timeout, cache_policy="reuse_existing_cache; cold/warm not classified",
                    stages=stages, model_calls=usage["calls"], prompt_tokens=measured['input_tokens'], completion_tokens=measured['output_tokens'],

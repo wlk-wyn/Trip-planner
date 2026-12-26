@@ -5,6 +5,7 @@ model chooses supplemental tools; simple new day trips may prefetch their theme.
 """
 
 from ..services.schedule_validator import validate_schedule
+import os
 import json
 import asyncio
 import time
@@ -125,6 +126,16 @@ def _validation_failure(state: AgentState, request: TripRequest, exc: Exception,
         "status": "retry", "repairs": repairs, "density_reviewed":density_reviewed,
         "messages": [HumanMessage(content=f"校验未通过：{exc}。请根据错误补查地点或修复 JSON，{ask}")],
     }
+
+
+def _day_trip_options(request, current_plan, allow_hotels):
+    # Opt in only for endpoints supporting DeepSeek's thinking switch.
+    if (os.getenv('LLM_FAST_DAY_TRIPS', '').lower() == 'true'
+            and current_plan is None and request.travel_days == 1 and not allow_hotels
+            and request.reference_mode == 'flexible' and request.reference_type in (None, 'none')
+            and not (request.reference_content or request.reference_sources or request.reference_candidates)):
+        return {'extra_body': {'thinking': {'type': 'disabled'}}}
+    return {}
 
 
 class TravelAgent:
@@ -368,9 +379,10 @@ class TravelAgent:
         allow_hotels = current_plan is not None or needs_lodging_search(request)
         tools = self._tools(request, allow_hotels=allow_hotels)
         tool_node = ToolNode(tools)
-        llm_with_tools = self.llm.bind_tools(tools)
+        options = _day_trip_options(request, current_plan, allow_hotels)
+        llm_with_tools = self.llm.bind_tools(tools, **options)
         # Same tool schema on the forced-final round keeps the provider prompt prefix cacheable.
-        llm_final = self.llm.bind_tools(tools, tool_choice="none")
+        llm_final = self.llm.bind_tools(tools, tool_choice="none", **options)
         is_revision = current_plan is not None
         context_messages, scope = planning_context(
             request, current_plan, user_message, history, allow_hotels=allow_hotels, pace_day=pace_day

@@ -21,6 +21,14 @@ class ScorecardTests(unittest.TestCase):
         self.assertEqual(result['中位秒'], 2)
         self.assertEqual(result['P95秒'], '—')
 
+    def test_preview_is_distinct_from_progress_and_missing_is_unknown(self):
+        row = sample(8)
+        row['measurements'].update(first_progress_seconds=0.6, first_preview_seconds=3.25)
+        result = summarize([row, sample(7)])
+        self.assertEqual(result['首份路线预览中位秒'], 3.25)
+        self.assertEqual(result['首次进度中位秒'], 0.6)
+        self.assertEqual(summarize([sample(7)])['首份路线预览中位秒'], '—')
+
     def test_percentile_and_missing_times(self):
         result = summarize([sample(i) for i in range(1, 21)] + [sample(None)])
         self.assertEqual(result['中位秒'], 10.5)
