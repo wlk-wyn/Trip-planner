@@ -1,6 +1,6 @@
 <template>
   <span ref="frame" class="place-thumbnail" :class="variant" :title="src ? '地点参考照片' : undefined">
-    <img v-if="src" :src="src" :alt="alt || ''" decoding="async" referrerpolicy="no-referrer" @load="loaded = true" @error="src = ''; loaded = false" />
+    <img v-if="src" :class="{ loaded }" :src="src" :alt="alt || ''" decoding="async" referrerpolicy="no-referrer" @load="loaded = true" @error="src = ''; loaded = false" />
     <span v-if="variant && loaded" class="photo-caption">配图示意</span>
     <span v-if="!src && complete">暂无照片</span>
   </span>
@@ -43,7 +43,11 @@ onUnmounted(() => {
 
 <style scoped>
 .place-thumbnail { display: grid; place-items: center; width: 66px; height: 48px; flex: none; overflow: hidden; border-radius: 7px; background: var(--color-subtle); color: var(--color-muted); font-size: 10px; }
-.place-thumbnail img { width: 100%; height: 100%; object-fit: cover; }
+.place-thumbnail img { width: 100%; height: 100%; object-fit: cover; opacity: 0; }
+.place-thumbnail img.loaded { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .place-thumbnail img { transition: opacity .22s ease; }
+}
 @media (max-width: 640px) { .place-thumbnail { width: 52px; height: 42px; } }
 .place-thumbnail.attraction, .place-thumbnail.meal { position: relative; width: 100%; border-radius: 0; font-size: 13px; }
 .place-thumbnail.attraction { height: 180px; }

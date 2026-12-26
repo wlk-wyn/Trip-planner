@@ -134,7 +134,8 @@
       <section v-if="!intakeHistory.length" v-reveal class="travel-scenes" aria-label="旅行场景">
         <div class="scene-grid">
           <button v-for="scene in travelScenes" :key="scene.title" type="button" :title="scene.caption" :disabled="loading || intakeLoading || referenceBusy || !!pendingPlan" @click="chooseTravelScene(scene)">
-            {{ scene.title }} <span aria-hidden="true">↗</span>
+            <strong>{{ scene.title }}</strong>
+            <small>{{ formData.city || scene.city }} · {{ scene.caption.split(' · ')[1] }}</small>
           </button>
         </div>
         <p v-if="sceneHint" class="scene-help" role="status">{{ sceneHint }}<template v-if="formData.start_date && formData.end_date"> · {{ formData.start_date.format('M月D日') }} — {{ formData.end_date.format('M月D日') }}</template></p>

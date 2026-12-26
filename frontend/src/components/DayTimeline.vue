@@ -149,6 +149,12 @@ const entryLabel = (id: string) => {
 .conflicts { padding-inline-start: 20px; }
 @media (max-width:640px) {
   .transfer > summary, .schedule-basis summary, .conflict-details summary { min-height: 44px; }
-  .stop-ticket { min-height: 32px; }
+  .stop-ticket, .stop-content h4 button { min-height: 44px; }
+  .stop-meta, .stop-ticket { font-size: 12px; }
+  .timeline-stop { grid-template-columns: 45px 10px minmax(0, 1fr); gap: 6px; }
+  .timeline > li:not(:last-child)::before { left: 56px; }
+  .transfer, .stop-wait { margin-left: 67px; }
+  .stop-time, .stop-dot { margin-top: 11px; }
+  .stop-dot { margin-top: 17px; }
 }
 </style>
