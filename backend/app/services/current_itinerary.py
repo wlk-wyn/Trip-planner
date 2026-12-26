@@ -358,3 +358,45 @@ def focused_request(plan, text, request):
         op.update(action='remove')
         reply = f'第 {number} 天，移除{place.name}。'
     return reply, op, index
+
+
+def focused_followup(plan, text, request, history):
+    """Resolve only the last exchange, rechecking its answer against today's saved plan."""
+    compact = re.sub(r'\s+', '', text)
+    next_day = re.fullmatch(r'(?:那|那么)?第([0-9一二两三四五六七八九十]{1,3})天呢[？?。]?', compact)
+    duration = re.fullmatch(r'(?:那|那么)?(?:就)?(?:把它|把这一站)?(?:改成|改为|调整为)([0-9]{1,4})分钟(?:吧)?[。！!]?', compact)
+    if not (next_day or duration) or not history or len(history) < 2:
+        return None
+    question, reply = history[-2:]
+    if question.get('role') != 'user' or reply.get('role') != 'assistant' or reply.get('changed'):
+        return None
+    previous = question.get('content') or ''
+    prior = _NUMBERED_DAY.fullmatch(re.sub(r'\s+', '', previous).rstrip('。？！?!'))
+    if not prior:
+        return None
+    if next_day:
+        if prior[2] not in ('几点出发', '什么时候出发', '几点结束', '几点回酒店'):
+            return None
+        target = _number(next_day[1])
+        if not target or target > len(plan.days):
+            return f'当前行程共 {len(plan.days)} 天，请选择已有日期。', None, 0
+        resolved = f'第{target}天{prior[2]}'
+    else:
+        place = re.fullmatch(r'(.+?)(?:安排了多久|停留多久|游览多久)', prior[2])
+        if not place:
+            return None
+        resolved = f'第{prior[1]}天，把{place[1]}改为{duration[1]}分钟'
+
+    verified = focused_request(plan, previous, request)
+    if not verified or verified[0] != reply.get('content'):
+        return '上次回答与当前行程无法核对，请重新指定日期和地点。', None, 0
+    if duration:
+        day = plan.days[verified[2]]
+        rows = [item for item in timeline_reference(day, request)
+                if re.sub(r'\s+', '', item['name']) == place[1]]
+        if len(rows) != 1 or rows[0]['kind'] != 'attraction':
+            return '请明确指定要调整的景点和日期。', None, verified[2]
+        if not any(p.item_id == rows[0]['id'] and p.visit_duration == rows[0]['suggested_duration_minutes']
+                   for p in day.attractions):
+            return '景点或停留时长已变化，请重新选择。', None, verified[2]
+    return focused_request(plan, resolved, request)

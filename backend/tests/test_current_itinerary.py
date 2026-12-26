@@ -11,6 +11,47 @@ from test_travel_agent import REQUEST,FakeModel,make_agent
 
 
 class SavedPlacesTests(unittest.IsolatedAsyncioTestCase):
+    async def test_followup_another_day_reuses_verified_clock_question(self):
+        plan = sample(2)
+        plan.days.append(sample(2).days[0].model_copy(update={'date':'2026-10-04','day_index':1}))
+        await validate_schedule(plan, REQUEST, AsyncMock(return_value={'duration_minutes': 8}))
+        agent = TravelAgent.__new__(TravelAgent)
+        question = '第一天几点出发？'
+        _, answer, _, _ = await agent.run(REQUEST, plan, question)
+        history = [{'role':'user','content':question}, {'role':'assistant','content':answer}]
+        with usage_scope() as usage:
+            _, reply, changed, _ = await agent.run(REQUEST, plan, '那第二天呢？', history)
+            self.assertIn('第 2 天', reply)
+            self.assertFalse(changed)
+            self.assertEqual(usage['calls'], 0)
+
+    async def test_followup_duration_rechecks_saved_snapshot_and_revises_only_named_visit(self):
+        agent = make_agent(FakeModel([]))
+        plan = sample(2)
+        await validate_schedule(plan, REQUEST, AsyncMock(return_value={'duration_minutes': 8}))
+        question = '第一天西湖博物馆安排了多久？'
+        _, answer, _, _ = await agent.run(REQUEST, plan, question)
+        history = [{'role':'user','content':question}, {'role':'assistant','content':answer}]
+        before = plan.model_dump()
+        with usage_scope() as usage:
+            revised, reply, changed, _ = await agent.run(REQUEST, plan, '那就改成45分钟吧', history)
+            self.assertTrue(changed, reply)
+            self.assertEqual(revised.days[0].attractions[0].visit_duration, 45)
+            self.assertEqual(plan.model_dump(), before)
+            self.assertEqual(usage['calls'], 0)
+        history[-1]['content'] = '旧的回答'
+        _, reply, changed, _ = await agent.run(REQUEST, plan, '改为30分钟', history)
+        self.assertFalse(changed)
+        self.assertIn('重新指定', reply)
+        agent._check_schedule.assert_awaited_once()
+
+    async def test_no_fast_edit_for_a_question_or_unrelated_turn(self):
+        from app.services.current_itinerary import focused_followup
+        history = [{'role':'user','content':'第一天西湖博物馆停留多久'}, {'role':'assistant','content':'旧的回答'}]
+        for text in ('改成45分钟？', '改成45分钟并换家店', '不要改为45分钟'):
+            self.assertIsNone(focused_followup(sample(2), text, REQUEST, history))
+        self.assertIsNone(focused_followup(sample(2), '改为45分钟', REQUEST, []))
+
     async def test_focused_duration_and_clocks_use_saved_timeline(self):
         plan = sample(2)
         await validate_schedule(plan, REQUEST, AsyncMock(return_value={'duration_minutes': 8}))

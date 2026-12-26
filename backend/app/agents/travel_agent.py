@@ -333,8 +333,9 @@ class TravelAgent:
             if pace_day is not None and not 1 <= pace_day <= len(current_plan.days):
                 return current_plan, f'这趟行程共 {len(current_plan.days)} 天。你想把哪一天安排得轻松一些？', False, []
             from ..services.current_itinerary import saved_places_answer, saved_route_answer, saved_directions_answer
-            from ..services.current_itinerary import focused_request
-            focused = focused_request(current_plan, user_message, request)
+            from ..services.current_itinerary import focused_request, focused_followup
+            focused = (focused_request(current_plan, user_message, request)
+                       or focused_followup(current_plan, user_message, request, history))
             if focused:
                 from ..services.observability import record_event
                 reply, operation, index = focused

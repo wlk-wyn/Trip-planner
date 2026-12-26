@@ -1,6 +1,7 @@
 import { computed, nextTick, ref, type Ref } from 'vue'
 import message from 'ant-design-vue/es/message'
 import type AgentPanel from '@/components/AgentPanel.vue'
+import { chatSnapshot } from '@/utils/chatSnapshot'
 import { recordLatency } from '@/utils/latency'
 import { resolveStop } from '@/utils/stopContext'
 import type { DaySchedule, ChatTurn, PlanningRun, SavedTrip, TripPlan } from '@/types'
@@ -156,13 +157,15 @@ export function useTripAssistant(workspace: TripWorkspace) {
       await nextTick()
       void agentPanel.value?.scrollToEnd()
       const response = await beginRun('chat', prompt)
-      recordLatency('chat', performance.now() - started)
       if (response.proposal) {
         chatMessages.value = beforeMessages
         showProposal(response)
+        recordLatency('chat', performance.now() - started)
         return
       }
-      applySaved(await readTrip(savedId.value))
+      const snapshot = chatSnapshot(response, savedId.value, savedVersion.value, prompt)
+      applySaved(snapshot ?? await readTrip(savedId.value))
+      recordLatency('chat', performance.now() - started)
       if (response.changed) {
         lastSummary.value = response.change_summary || []
         try { await loadVersions() } catch { message.warning('修改已保存，记录暂时无法读取') }
