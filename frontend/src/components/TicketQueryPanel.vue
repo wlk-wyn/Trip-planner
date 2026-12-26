@@ -123,7 +123,7 @@ async function search(retry = false, resume?: TicketQueryState) {
       () => resume ? Promise.resolve(resume) : queryTickets(...args, retry),
       wait => readTicketQuery(...args, wait),
       seconds => { if (request === generation) elapsed.value = seconds },
-      recovering => { if (request === generation) reconnecting.value = recovering })
+      recovering => { if (request === generation) reconnecting.value = recovering }, resume ? 'resume' : retry ? 'refresh' : 'quote')
     if (!response || request !== generation) return
     result.value = response
   } catch (e: any) { if (request === generation) error.value = e.message || '查询失败，请稍后重试' }

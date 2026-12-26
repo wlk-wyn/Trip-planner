@@ -1,5 +1,6 @@
 import type { TicketQueryResult, TicketQueryState } from '../services/trips'
 import { awaitTicketQuery } from './ticketQuery.ts'
+import { recordLatency } from './latency.ts'
 import { rememberQuote } from './ticketSnapshots.ts'
 
 export type QuoteArgs = readonly [trip: string, version: number, day: string, item: string, visit: string]
@@ -17,7 +18,7 @@ export function quoteJobs(active: (args: QuoteArgs) => boolean, update: QuoteUpd
   const jobs = new Map<string, Job>()
   function run(args: QuoteArgs, name: string, start: () => Promise<TicketQueryState>,
                read: (wait: boolean) => Promise<TicketQueryState>, progress: (s: number) => void,
-               connection: (recovering: boolean) => void) {
+               connection: (recovering: boolean) => void, mode: 'quote' | 'refresh' | 'resume' = 'quote') {
     const key = quoteKey(args, name)
     const existing = jobs.get(key)
     if (existing) {
@@ -28,7 +29,12 @@ export function quoteJobs(active: (args: QuoteArgs) => boolean, update: QuoteUpd
       return existing.task
     }
     update(args, name, 'pending')
-    const task = awaitTicketQuery(start, read, () => active(args),
+    const started = performance.now()
+    let polled = false
+    const task = awaitTicketQuery(start, wait => {
+      polled = true
+      return read(wait)
+    }, () => active(args),
       seconds => { job.elapsed = seconds; job.progress(seconds) }, undefined,
       value => { job.recovering = value; job.connection(value) })
       .then(result => {
@@ -37,6 +43,7 @@ export function quoteJobs(active: (args: QuoteArgs) => boolean, update: QuoteUpd
             result.name !== name || !Number.isFinite(Date.parse(result.queried_at))) {
           throw new Error('行程或查询日期已变化，请重新查询')
         }
+        if (mode !== 'resume') recordLatency(!polled && result.cached ? 'cached' : mode, performance.now() - started)
         rememberQuote(key, result)
         update(args, name, result)
         return result

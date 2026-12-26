@@ -1,6 +1,7 @@
 import { computed, nextTick, ref, type Ref } from 'vue'
 import message from 'ant-design-vue/es/message'
 import type AgentPanel from '@/components/AgentPanel.vue'
+import { recordLatency } from '@/utils/latency'
 import { resolveStop } from '@/utils/stopContext'
 import type { DaySchedule, ChatTurn, PlanningRun, SavedTrip, TripPlan } from '@/types'
 import { applyChatProposal, listRuns, readRun, readTrip } from '@/services/trips'
@@ -146,6 +147,7 @@ export function useTripAssistant(workspace: TripWorkspace) {
     if (!prompt || !tripPlan.value || proposal.value || busy.value || editMode.value || diyMode.value) return
     agentOpen.value = true
     chatLoading.value = true
+    const started = performance.now()
     const beforeMessages = [...chatMessages.value]
     try {
       await ensureSaved()
@@ -154,6 +156,7 @@ export function useTripAssistant(workspace: TripWorkspace) {
       await nextTick()
       void agentPanel.value?.scrollToEnd()
       const response = await beginRun('chat', prompt)
+      recordLatency('chat', performance.now() - started)
       if (response.proposal) {
         chatMessages.value = beforeMessages
         showProposal(response)

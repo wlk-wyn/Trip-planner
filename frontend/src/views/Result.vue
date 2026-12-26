@@ -67,6 +67,7 @@
                 <a-menu-item key="undo" :disabled="busy || versions.length < 2">撤销上次修改</a-menu-item>
                 <a-menu-item v-if="activeRun?.metrics?.schema_version === 1" key="run-summary">查看处理记录</a-menu-item>
                 <a-menu-divider />
+                <a-menu-item key="latency">本页使用耗时</a-menu-item>
                 <a-menu-item key="handbook">导出出行手册（离线网页）</a-menu-item>
                 <a-menu-item key="calendar">导出到日历（.ics）</a-menu-item>
                 <a-menu-item key="image">导出为图片</a-menu-item>
@@ -117,6 +118,7 @@
         <a-button size="small" @click="loadPrep">重试</a-button>
       </div>
     </div>
+    <LatencyPanel v-if="latencyOpen" @close="latencyOpen = false" />
     <TicketQueryPanel v-if="ticketContext" :jobs="ticketJobs" :open="true" :trip-id="savedId" :version="savedVersion" :day-date="ticketContext.date" :item-id="ticketContext.id" :name="ticketContext.name" :place="ticketPlace" :fixed-time="ticketPlace?.fixed_start_time" :entry-window="ticketPlace?.entry_window" :bookings="ticketBookings" :disabled="busy || editMode || diyMode" @saved="entrySaved" @close="ticketContext = null" />
     <WeatherAdvicePanel v-if="workspaceView === 'daily' && weatherAdvice" :advice="weatherAdvice" :disabled="saving || chatLoading || runBusy" @apply="applyWeatherCandidate" @close="weatherAdvice = null" />
     <div v-show="workspaceView === 'budget'" id="budget" class="extras-panel">
@@ -524,6 +526,8 @@ import { apiUrl } from '@/services/api'
 import { quoteJobs } from '@/utils/quoteJobs'
 import { lazyFeature } from '@/utils/lazyFeature'
 
+const latencyOpen = ref(false)
+const LatencyPanel = lazyFeature(() => import('@/components/LatencyPanel.vue'), '本页使用耗时')
 const TicketQueryPanel = lazyFeature(() => import('@/components/TicketQueryPanel.vue'), '门票查询')
 const ticketContext = ref<{ date: string; id: string; name: string } | null>(null)
 const ticketPlace = computed(() => tripPlan.value?.days.find(day => day.date === ticketContext.value?.date)?.attractions.find(place => place.item_id === ticketContext.value?.id))
@@ -594,6 +598,7 @@ function onMoreAction({ key }: { key: string | number }) {
   const actions: Record<string, () => unknown> = {
     recheck: recheckSchedule, enrich: enrichPrices, weather: showWeather, prep: openPrep,
     history: () => { workspaceView.value = 'history' }, undo: undoLast,
+    latency: () => { latencyOpen.value = true },
     'run-summary': () => { runSummaryOpen.value = true },
     image: exportAsImage, pdf: exportAsPDF, handbook: exportHandbook, calendar: exportCalendar,
   }

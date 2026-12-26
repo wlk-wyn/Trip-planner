@@ -4,6 +4,7 @@ import message from 'ant-design-vue/es/message'
 import type { PlanningRun, TripFormData } from '@/types'
 import { selectSavedTrip, startCreateRun, readCreateRun, cancelCreateRun, watchRun } from '@/services/trips'
 import { stageFreshPlan } from '@/utils/freshPlan'
+import { recordLatency } from '@/utils/latency'
 import { markPlanTiming } from '@/utils/planTiming'
 import { runMissing } from '@/utils/serviceError'
 import { connectPlan, readPendingPlan, clearPendingPlan, PENDING_PLAN_KEY, type PendingPlan } from '@/utils/pendingPlan'
@@ -20,6 +21,7 @@ export function usePlanningRun() {
   const observedRun = ref<PlanningRun | null>(null)
   const cancellingPlan = ref(false)
   let homeDisposed = false
+  let startTime: number | undefined
 
   function stopPlanningUi() {
     if (loadingTimer) clearInterval(loadingTimer)
@@ -35,6 +37,7 @@ export function usePlanningRun() {
 
   async function runPlanning(request: TripFormData | null, clickedAt?: number) {
     if (loading.value || homeDisposed) return
+    startTime = request ? clickedAt : undefined
     loading.value = true
     observedRun.value = null
     recoveryError.value = ''
@@ -98,6 +101,7 @@ export function usePlanningRun() {
     }
     selectSavedTrip(final.result)
     markPlanTiming(run.id, 'complete')
+    if (startTime != null) recordLatency('complete', Date.now() - startTime)
     await clearPendingPlan(localStorage, run.id)
     sessionStorage.removeItem('tripChat')
     message.success('旅行计划已生成并保存')
@@ -113,6 +117,7 @@ export function usePlanningRun() {
     if (!homeDisposed && firstRouteCard.value && observedRun.value?.id === id) {
       firstRouteCard.value.scrollIntoView({ block: 'nearest', behavior: 'instant' })
       markPlanTiming(id, 'preview')
+      if (startTime != null) recordLatency('preview', Date.now() - startTime)
     }
   }, { flush: 'post' })
 
