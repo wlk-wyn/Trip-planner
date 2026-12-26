@@ -11,6 +11,53 @@ from test_travel_agent import REQUEST,FakeModel,make_agent
 
 
 class SavedPlacesTests(unittest.IsolatedAsyncioTestCase):
+    async def test_focused_duration_and_clocks_use_saved_timeline(self):
+        plan = sample(2)
+        await validate_schedule(plan, REQUEST, AsyncMock(return_value={'duration_minutes': 8}))
+        agent = TravelAgent.__new__(TravelAgent)
+        for prompt in ('第一天几点出发？', '第1天几点结束？', '第1天，西湖博物馆安排了多久？'):
+            result, reply, changed, _ = await agent.run(REQUEST, plan, prompt)
+            self.assertIs(result, plan)
+            self.assertFalse(changed)
+            self.assertIn('第 1 天', reply)
+        from app.services.current_itinerary import focused_request
+        for prompt in ('第一天几点出发，帮我换家店', '第一天删除西湖博物馆？', '第二天移除西湖博物馆'):
+            self.assertIsNone(focused_request(plan, prompt, REQUEST))
+
+    async def test_exact_local_edits_only_validate_the_target_day(self):
+        plan = sample(2)
+        plan.days.append(sample(1).days[0].model_copy(update={'date':'2026-10-04','day_index':1}))
+        before = plan.model_dump()
+        agent = make_agent(FakeModel([]))
+        for prompt in ('第1天，把西湖博物馆的停留时间改为45分钟', '把第一天的西湖博物馆改为45分钟', '第一天删除西湖博物馆'):
+            with usage_scope() as usage:
+                result, reply, changed, _ = await agent.run(REQUEST, plan, prompt)
+                self.assertTrue(changed, reply)
+                self.assertEqual(usage['calls'], 0)
+            self.assertEqual(plan.model_dump(), before)
+            self.assertEqual(result.days[1], plan.days[1])
+            self.assertEqual(len(agent._check_schedule.await_args.args[0].days), 1)
+            if '45' in prompt:
+                self.assertEqual(result.days[0].attractions[0].visit_duration, 45)
+            else:
+                self.assertEqual(len(result.days[0].attractions), 1)
+
+    async def test_locked_or_ambiguous_exact_edits_do_not_mutate(self):
+        agent = make_agent(FakeModel([]))
+        for kind in ('locked', 'duplicate', 'fixed'):
+            plan = sample(2)
+            a, b = plan.days[0].attractions
+            if kind == 'locked':
+                a.locked = True
+            elif kind == 'duplicate':
+                b.name = a.name
+            else:
+                a.fixed_start_time = '13:00'
+            result, _, changed, _ = await agent.run(REQUEST, plan, '第一天移除西湖博物馆')
+            self.assertIs(result, plan)
+            self.assertFalse(changed)
+        agent._check_schedule.assert_not_awaited()
+
     async def test_named_directions_follow_outbound_and_return_itinerary(self):
         from app.models.schemas import Hotel, Location
         plan = sample(2)

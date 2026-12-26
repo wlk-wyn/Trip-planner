@@ -333,7 +333,15 @@ class TravelAgent:
             if pace_day is not None and not 1 <= pace_day <= len(current_plan.days):
                 return current_plan, f'这趟行程共 {len(current_plan.days)} 天。你想把哪一天安排得轻松一些？', False, []
             from ..services.current_itinerary import saved_places_answer, saved_route_answer, saved_directions_answer
-            answer = (saved_directions_answer(current_plan, user_message, request, history)
+            from ..services.current_itinerary import focused_request
+            focused = focused_request(current_plan, user_message, request)
+            if focused:
+                from ..services.observability import record_event
+                reply, operation, index = focused
+                if not operation:
+                    record_event('saved_itinerary_fast_answers')
+                    return current_plan, reply, False, []
+            answer = None if focused else (saved_directions_answer(current_plan, user_message, request, history)
                       or saved_route_answer(current_plan, user_message, request)
                       or saved_places_answer(current_plan, user_message))
             if answer is not None:
@@ -344,6 +352,18 @@ class TravelAgent:
         unresolved = [c.name for c in request.reference_candidates if c.priority == "required" and (c.status != "matched" or not c.place)]
         if unresolved:
             raise ValueError("请先确认必去地点的地图匹配：" + "、".join(unresolved))
+        if current_plan is not None and focused:
+            from ..services.visit_advice import normalize_generated_advice
+            if progress:
+                await progress(f'重新校验第 {index + 1} 天的安排')
+            try:
+                revision = await self._revise_visits(
+                    current_plan, request, {'operations': [operation]}, {}, reply, {index}, None, progress)
+            except ValueError as error:
+                return current_plan, str(error), False, []
+            normalize_generated_advice(revision['plan'], current_plan, user_text=user_message)
+            record_event('saved_itinerary_fast_edits')
+            return revision['plan'], revision['reply'], True, []
         allow_hotels = current_plan is not None or needs_lodging_search(request)
         tools = self._tools(request, allow_hotels=allow_hotels)
         tool_node = ToolNode(tools)

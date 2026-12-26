@@ -285,3 +285,76 @@ def saved_places_answer(plan,text):
         if reference and day.schedule.conflicts:lines.append('这一天仍有时间冲突，请查看时间线提示。')
     lines.append('以上为已保存的计划参考，不代表实际到达或预约成功；每日出发窗口不是入园时刻。')
     return '\n'.join(lines)
+
+
+_NUMBERED_DAY = re.compile(r'(?:请问|请|帮我)?第([0-9一二两三四五六七八九十]{1,3})天[，,]?(.+)')
+
+
+def focused_request(plan, text, request):
+    """Return (answer, operation, day index) only for exact, single-day requests."""
+    compact = re.sub(r'\s+', '', text).rstrip('。？?!！')
+    compact = re.sub(r'^(?:请|帮我)?把(第[0-9一二两三四五六七八九十]{1,3}天)的?', r'\1把', compact)
+    match = _NUMBERED_DAY.fullmatch(compact)
+    if not match:
+        return None
+    number = _number(match[1])
+    if not number or number > len(plan.days):
+        return None
+    index = number - 1
+    day, query = plan.days[index], match[2]
+    if query in ('几点出发', '什么时候出发', '几点结束', '几点回酒店'):
+        rows = timeline_reference(day, request)
+        if not rows or day.schedule.status != 'feasible':
+            return '当天的时间安排尚未确认，请先重新校验路线。', None, index
+        first = query.endswith('出发')
+        item = rows[0 if first else -1]
+        if query == '几点回酒店' and item['kind'] != 'hotel':
+            return '当天没有保存返回酒店的时间。', None, index
+        time = item['start_time' if first else 'end_time']
+        if not time:
+            return '当天没有可靠的时间记录，请重新校验路线。', None, index
+        action = ('从住宿出发' if item['kind'] == 'hotel' else '开始第一站') if first else '结束行程'
+        return f"第 {number} 天按计划 {time} {action}（{item['name']}）。", None, index
+
+    duration = re.fullmatch(r'(.+?)(?:安排了多久|停留多久|游览多久)', query)
+    if duration:
+        rows = timeline_reference(day, request)
+        matches = [row for row in rows if row['kind'] != 'hotel'
+                   and re.sub(r'\s+', '', row['name']) == duration[1]]
+        if len(matches) == 1:
+            row = matches[0]
+            return f"第 {number} 天，{row['name']}计划停留 {row['suggested_duration_minutes']} 分钟。", None, index
+        if len(matches) > 1:
+            return '当天有多个同名地点，请说明具体时段。', None, index
+        return None
+
+    if '?' in text or '？' in text:
+        return None
+    change = re.fullmatch(r'(?:请|帮我)?把(.+?)(?:的)?(?:游览时长|停留时间|游览时间)?(?:改为|改成|调整为)([0-9]{1,4})分钟', query)
+    remove = re.fullmatch(r'(?:请|帮我)?(?:删除|移除|删掉)(.+)', query)
+    if not change and not remove:
+        return None
+    name = (change or remove)[1]
+    places = [p for p in day.attractions if re.sub(r'\s+', '', p.name) == name]
+    if not places:
+        return None
+    if len(places) != 1:
+        return '当天有多个同名景点，请在编辑行程中选择具体地点。', None, index
+    place = places[0]
+    if place.locked or place.has_time_constraint:
+        return '该景点已锁定或有固定预约，请先核对时间限制。', None, index
+    if remove and len(day.attractions) == 1:
+        return '当天需要至少保留一个景点，可以换成其他地点。', None, index
+    op = dict(date=day.date, item_id=place.item_id, kind='attraction')
+    if change:
+        minutes_requested = int(change[2])
+        if not 1 <= minutes_requested <= 1440:
+            return '请指定 1 到 1440 分钟的游览时长。', None, index
+        if minutes_requested == place.visit_duration:
+            return f'{place.name}已经安排了 {minutes_requested} 分钟。', None, index
+        op.update(action='update_visit', visit_duration=minutes_requested)
+        reply = f'第 {number} 天，{place.name}的游览时长调整为 {minutes_requested} 分钟。'
+    else:
+        op.update(action='remove')
+        reply = f'第 {number} 天，移除{place.name}。'
+    return reply, op, index
