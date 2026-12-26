@@ -11,6 +11,8 @@
           :loading="chatLoading"
           :disabled="busy || editMode || diyMode || !!proposal"
           :prompts="agentPrompts"
+          :place="focusedPlace?.name"
+          @clear-place="selectedStop = ''"
           :format-actions="formatAgentActions"
           :open="agentOpen"
           :day-number="(activeDays[0] ?? 0) + 1"
@@ -785,13 +787,15 @@ const protectedDraft = computed(() => (editMode.value || diyMode.value) &&
   (saving.value || hasDraftChanges(originalPlan.value, tripPlan.value)))
 const draftGuard = useDraftGuard(protectedDraft, saving)
 const activeDays = ref<number[]>([0])
+const selectedStop = ref('')
+const focusedPlace = computed(() => tripPlan.value?.days[activeDays.value[0] ?? 0]?.schedule?.items.find(item => item.id === selectedStop.value))
 const {
   agentOpen, agentLauncher, agentPanel, openAgent, closeAgent, agentPrompts, formatAgentActions,
   chatMessages, chatInput, chatLoading, sendAgentMessage, proposal, impact, acceptProposal, dismissProposal,
   busy, activeRun, runBusy, runElapsed, runConnectionIssue, cancelCurrentRun, reconnectRun,
   optimizeCurrentDay, optimizeDates
 } = useTripAssistant({
-  savedId, savedVersion, tripPlan, activeDays, saving, editMode, diyMode, lastSummary,
+  savedId, savedVersion, tripPlan, activeDays, focusedPlace, saving, editMode, diyMode, lastSummary,
   applySaved, ensureSaved, loadVersions, refreshMaps
 })
 const normalizeDayIndices = (plan: TripPlan): TripPlan => ({
@@ -802,6 +806,7 @@ const normalizeDayIndices = (plan: TripPlan): TripPlan => ({
 const originLabel = (origin: string) => ({ initial: '生成初稿', agent: '对话调整', manual: '手动编辑', diy: 'DIY 调整', route: '路线优化', optimize: '路线优化', chat: '对话调整', restore: '恢复历史', validation: '时间校验', enrich: '补充价格', fix: '冲突调整',hotel_quote:'入住日期报价', appointment: '入场时间', ticket_booking: '门票预订记录' }[origin] || origin)
 function applySaved(trip: SavedTrip) {
   if (proposal.value && proposal.value.version !== trip.version) dismissProposal()
+  if (savedVersion.value !== trip.version || savedId.value !== trip.id) selectedStop.value = ''
   savedId.value = trip.id
   savedVersion.value = trip.version
   savedRequest.value = trip.request
@@ -893,7 +898,7 @@ const addManualName = ref('')
 const addManualAddress = ref('')
 
 const activeSection = ref('overview')
-const selectedStop = ref('')
+
 const mobileMapOpen = ref(false)
 const markerLookup = new Map<string, any>()
 const dayTheme = (day: TripPlan['days'][number] | undefined) => day?.attractions.slice(0, 2).map(place => place.name).join(' · ') || '自由安排'

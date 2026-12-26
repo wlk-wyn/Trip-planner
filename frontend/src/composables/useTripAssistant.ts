@@ -1,7 +1,8 @@
 import { computed, nextTick, ref, type Ref } from 'vue'
 import message from 'ant-design-vue/es/message'
 import type AgentPanel from '@/components/AgentPanel.vue'
-import type { ChatTurn, PlanningRun, SavedTrip, TripPlan } from '@/types'
+import { resolveStop } from '@/utils/stopContext'
+import type { DaySchedule, ChatTurn, PlanningRun, SavedTrip, TripPlan } from '@/types'
 import { applyChatProposal, listRuns, readRun, readTrip } from '@/services/trips'
 import { proposalImpact } from '@/utils/proposalImpact'
 import { useTripRuns } from './useTripRuns'
@@ -11,6 +12,7 @@ interface TripWorkspace {
   savedVersion: Ref<number>
   tripPlan: Ref<TripPlan | null>
   activeDays: Ref<number[]>
+  focusedPlace: Ref<DaySchedule['items'][number] | undefined>
   saving: Ref<boolean>
   editMode: Ref<boolean>
   diyMode: Ref<boolean>
@@ -23,7 +25,7 @@ interface TripWorkspace {
 
 export function useTripAssistant(workspace: TripWorkspace) {
   const {
-    savedId, savedVersion, tripPlan, activeDays, saving, editMode, diyMode, lastSummary,
+    savedId, savedVersion, tripPlan, activeDays, focusedPlace, saving, editMode, diyMode, lastSummary,
     applySaved, ensureSaved, loadVersions, refreshMaps
   } = workspace
   const {
@@ -131,6 +133,7 @@ export function useTripAssistant(workspace: TripWorkspace) {
   }
   const agentPrompts = computed(() => {
     const day = `第${(activeDays.value[0] || 0) + 1}天`
+    if (focusedPlace.value) return ['这里附近有什么餐厅推荐？', '这一站安排了多久？', `${day}轻松一点`]
     return [`${day}轻松一点`, `${day}附近有什么餐厅推荐？`, `${day}路上要多久？`]
   })
   const agentActionLabels: Record<string, string> = {
@@ -138,7 +141,8 @@ export function useTripAssistant(workspace: TripWorkspace) {
   }
   const formatAgentActions = (actions: string[]) => [...new Set(actions.map(action => agentActionLabels[action] || action))].join('、')
   const sendAgentMessage = async (preset?: string) => {
-    const prompt = (preset ?? chatInput.value).trim()
+    const original = (preset ?? chatInput.value).trim()
+    const prompt = resolveStop(original, (activeDays.value[0] ?? 0) + 1, focusedPlace.value)
     if (!prompt || !tripPlan.value || proposal.value || busy.value || editMode.value || diyMode.value) return
     agentOpen.value = true
     chatLoading.value = true
@@ -167,7 +171,7 @@ export function useTripAssistant(workspace: TripWorkspace) {
     } catch(e: any) {
       if (isDisposed()) return
       chatMessages.value = beforeMessages
-      chatInput.value = prompt
+      chatInput.value = original
       message.error(e.message || '本次调整失败，原行程保留')
     } finally { chatLoading.value = false }
   }

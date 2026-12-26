@@ -1,4 +1,5 @@
 import type { DaySchedule, TripPlan } from '../types'
+import { travelMinutes } from './stopContext.ts'
 import { editPreview } from './editPreview.ts'
 
 function walkingMinutes(schedule?: DaySchedule | null) {
@@ -33,6 +34,12 @@ export function proposalImpact(before: TripPlan, after: TripPlan) {
     if (!lines.length) lines.push('调整当天路线或时间')
     const was = walkingMinutes(old)
     const now = walkingMinutes(schedule)
+    const previousTravel = travelMinutes(old)
+    const travel = travelMinutes(schedule)
+    if (previousTravel != null && travel != null && travel !== previousTravel &&
+        (was == null || now == null || travel - previousTravel !== now - was)) {
+      lines.push(`预计交通总时长${travel < previousTravel ? '减少' : '增加'} ${Math.abs(travel - previousTravel)} 分钟`)
+    }
     const last = schedule?.items.at(-1)
     const end = last?.end_time || last?.start_time
     if (was != null && now != null && was !== now) lines.push(`预计步行${now < was ? '减少' : '增加'} ${Math.abs(was - now)} 分钟`)
