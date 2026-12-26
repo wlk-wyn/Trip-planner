@@ -1,6 +1,18 @@
 # 项目状态
 
+## 本地待发布
+
+- 首页可在详细设置保存、查看、应用和清除常用偏好。偏好存在当前浏览器，应用时只覆盖交通、住宿、兴趣、每日时间与缓冲。历史行程默认显示前三条，可展开全部。
+- 新生成的行程通过同页应用内存传给结果页，仅允许相同浏览器凭据和行程在五秒内读取一次。刷新、恢复或不匹配时仍从后端读取。重新打开正在查询的门票不重复提交供应商请求。
+- 在时间线选中地点后打开对话，可用“这里”“这家餐厅”等明确指代。对话顶部可清除关联。切换日期或版本会清空选择。调整预览仅比较已核实的完整交通数据。
+- 行程当天按北京时间显示今日出行、下一站与可用导航。时间不可靠时提示查看时间线。加载失败可原地重试。
+- 以上为本地改动。验证范围见[评测](EVALUATION.md)。
+
 ## 已发布基线
+
+[d594821](https://github.com/wlk-wyn/Trip-planner/commit/d594821a0d3aaec3d524ca77bf68b5e5d9ddd403) 已通过 GitHub 检查与 Cloudflare Pages 发布。检查时 Render 就绪，具体后端提交号未确认。
+
+## 历史验收
 
 [线上演示](https://trip-planner-5us.pages.dev/)使用 Cloudflare Pages 和 Render。提交 [770a1dc](https://github.com/wlk-wyn/Trip-planner/commit/770a1dc) 的 [GitHub 检查](https://github.com/wlk-wyn/Trip-planner/actions/runs/47666157134)和[容器验收](https://github.com/wlk-wyn/Trip-planner/actions/runs/47666157167)通过。发布时首页返回 200，后端就绪，接口定义包含修改预览和采用方案。该检查未执行线上付费查询或实际下单。
 

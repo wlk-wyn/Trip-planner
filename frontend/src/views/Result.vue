@@ -125,7 +125,7 @@
     <div v-show="workspaceView === 'daily'" class="result-layout">
       <div class="main-content">
         <section id="daily-itinerary" class="daily-itinerary" aria-label="每日行程">
-          <TodayRoute v-if="!editMode && !diyMode" :days="tripPlan.days" @show="selectDay" />
+          <TodayRoute v-if="!editMode && !diyMode" :days="tripPlan.days" :selected="activeDays[0]" @show="selectDay" />
           <div class="day-tabs" role="tablist" aria-label="选择旅行日期">
             <button v-for="(day, index) in tripPlan.days" :key="index" :id="`day-tab-${index}`" type="button" role="tab" :aria-selected="activeDays[0] === index" :aria-controls="`day-${index}`" :tabindex="activeDays[0] === index ? 0 : -1" :class="{ selected: activeDays[0] === index, 'drop-target': dropDay === index }" @click="selectDay(index)" @keydown="handleDayTabKey($event, index)" @dragover="onTabDragOver($event, index)" @dragleave="dropDay === index && (dropDay = -1)" @drop="onTabDrop($event, index)"><span class="tab-date">第 {{ index + 1 }} 天 · {{ formatDayDate(day.date) }}</span></button>
           </div>

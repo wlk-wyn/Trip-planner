@@ -269,4 +269,7 @@
   #app .agent-workspace .result-head { flex-wrap: wrap; }
   #app .agent-workspace .head-actions { justify-content: flex-start; }
   #app .agent-workspace .workspace-nav button { min-height: 44px; }
+  #app .agent-workspace .timeline-stop { grid-template-columns: 45px 10px minmax(0, 1fr); gap: 6px; }
+  #app .agent-workspace .timeline > li:not(:last-child)::before { left: 56px; }
+  #app .agent-workspace .transfer, #app .agent-workspace .stop-wait { margin-left: 67px; }
 }

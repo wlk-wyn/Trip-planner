@@ -1,6 +1,6 @@
 <template>
   <section v-if="today" aria-label="今日出行" class="today">
-    <header><strong>今日出行 · {{ today.label }}</strong><button type="button" @click="emit('show', today.index)">查看今天 ↗</button></header>
+    <header><strong>今日出行 · {{ today.label }}</strong><button v-if="today.index !== selected" type="button" @click="emit('show', today.index)">查看今天 ↗</button></header>
     <div v-for="({item,url,gate}, i) in today.stops" :key="item.id">
       <span>{{ i ? '下一站 · ' : '' }}{{ item.start_time }} {{ item.name }}{{ item.fixed ? ' · 时间已固定' : '' }}</span>
       <a v-if="url" :href="url" target="_blank" rel="noopener noreferrer">{{ gate ? '入口导航' : '高德导航' }} ↗</a>
@@ -13,7 +13,7 @@ import { ref, computed, onUnmounted } from 'vue'
 import type { TripPlan } from '@/types'
 import { todayRoute } from '@/utils/today'
 import { planningToday } from '@/utils/tripDates'
-const props = defineProps<{ days: TripPlan['days'] }>()
+const props = defineProps<{ days: TripPlan['days']; selected: number }>()
 const emit = defineEmits<{ show: [index: number] }>()
 const now = ref(new Date())
 const timer = setInterval(() => { now.value = new Date() }, 15000)
