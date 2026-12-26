@@ -104,6 +104,21 @@ class LeaseTests(IsolatedAsyncioTestCase):
         self.assertEqual(jobs.read_run(self.repo, OWNER, id)['status'], 'succeeded')
         self.assertEqual(len(self.repo.list(OWNER)), 1)
 
+    async def test_preview_keeps_day_numbers_and_excludes_out_of_range_dates(self):
+        run_id = str(uuid4())
+        body = dict(REQUEST.model_dump(), travel_days=3, end_date='2026-10-05')
+        with patch.object(jobs, 'launch'):
+            jobs.start_create_run(self.repo, OWNER, body, run_id)
+        async def generate(request, _, progress):
+            for date in ['2026-10-05', '2026-10-03', '2026-10-06', '2026-10-04']:
+                await progress.publish_outline(date, [date])
+            raise ValueError('stop after preview')
+        with patch.object(jobs, '_generate', side_effect=generate):
+            await jobs.execute(self.repo, OWNER, run_id)
+        preview = jobs.read_run(self.repo, OWNER, run_id)['route_preview']
+        self.assertEqual(preview['date'], REQUEST.start_date)
+        self.assertEqual([day['number'] for day in preview['later_days']], [2, 3])
+
     async def test_first_day_is_readable_before_routes_finish(self):
         from app.services.schedule_validator import validate_schedule
         run_id = self.queue()

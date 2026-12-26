@@ -383,7 +383,7 @@ export interface PlanningRun {
   stage: string
   queries: number
   elapsed_seconds: number
-  route_preview?: { date: string; stops: string[]; ready_at: string; travel_minutes?: (number | null)[] } | null
+  route_preview?: { date: string; stops: string[]; ready_at: string; later_days?: { date: string; number: number; stops: string[] }[]; travel_minutes?: (number | null)[] } | null
   metrics?: RunMetrics | null
   error: string
   created_at: string

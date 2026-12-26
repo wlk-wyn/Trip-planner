@@ -128,7 +128,51 @@ def _log_usage(message, started: float, *, failed=False) -> None:
     print(f"   ⏱️ 模型调用 {time.monotonic() - started:.1f}s，输入 {prompt if prompt is not None else '未知'}{cache}，输出 {completion if completion is not None else '未知'}", flush=True)
 
 
-async def call_model(model, messages, progress=None, *, first_day=None):
+class DayStream:
+    """Track offsets into the accumulated stream, keeping incomplete objects private."""
+    _dates = re.compile(r'"date"\s*:')
+    _array = re.compile(r'"days"\s*:\s*\[')
+    _next = re.compile(r'\s*,?\s*')
+    _decoder = json.JSONDecoder()
+
+    def __init__(self):
+        self.count = self.date_offset = self.scanned = 0
+        self.cursor = None
+        self.finished = False
+
+    def progress(self, text):
+        # Only a new colon can complete a date key. Keep the last partial key.
+        if ':' in text[self.scanned:]:
+            for match in self._dates.finditer(text, self.date_offset):
+                self.count += 1
+                self.date_offset = match.end()
+            self.date_offset = max(self.date_offset, text.rfind(':') + 1)
+        self.scanned = len(text)
+        return self.count
+
+    def completed(self, text):
+        if self.finished:
+            return
+        if self.cursor is None:
+            start = self._array.search(text)
+            if not start:
+                return
+            self.cursor = start.end()
+        while True:
+            pos = self._next.match(text, self.cursor).end()
+            if pos >= len(text):
+                return
+            if text[pos] != '{':
+                self.finished = True
+                return
+            try:
+                day, self.cursor = self._decoder.raw_decode(text, pos)
+            except ValueError:
+                return
+            yield day
+
+
+async def call_model(model, messages, progress=None, *, first_day=None, day_ready=None):
     """Invoke the model; when progress is given, stream and report each itinerary day as it is written."""
     started = time.monotonic()
     totals = _usage.get()
@@ -137,7 +181,7 @@ async def call_model(model, messages, progress=None, *, first_day=None):
         totals['_models'].append(started)
     response = None
     try:
-        response = await _invoke_model(model, messages, progress, first_day)
+        response = await _invoke_model(model, messages, progress, first_day, day_ready)
         return response
     finally:
         if totals is not None:
@@ -145,27 +189,24 @@ async def call_model(model, messages, progress=None, *, first_day=None):
         _log_usage(response, started, failed=response is None)
 
 
-async def _invoke_model(model, messages, progress=None, first_day=None):
+async def _invoke_model(model, messages, progress=None, first_day=None, day_ready=None):
     if progress is None or not hasattr(model, "astream"):
         response = await model.ainvoke(messages)
         return response
     full = None
+    stream = DayStream()
     days_seen = 0
     async for chunk in model.astream(messages):
         full = chunk if full is None else full + chunk
         content = full.content if isinstance(full.content, str) else ""
-        if first_day and isinstance(chunk.content, str) and '}' in chunk.content:
-            start = re.search(r'"days"\s*:\s*\[\s*', content)
-            if start:
-                try:
-                    day, _ = json.JSONDecoder().raw_decode(content, start.end())
-                except ValueError:
-                    pass  # The first day's JSON is still arriving.
-                else:
-                    if isinstance(day, dict):
-                        await first_day(day)
+        if (day_ready or first_day) and isinstance(chunk.content, str) and '}' in chunk.content:
+            for day in stream.completed(content):
+                if first_day:
+                    await first_day(day)
                     first_day = None
-        days = len(re.findall(r'"date"\s*:', content))
+                if day_ready:
+                    await day_ready(day)
+        days = stream.progress(content)
         if days > days_seen:
             days_seen = days
             await progress(f"正在写出行程：第 {days} 天")

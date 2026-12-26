@@ -380,12 +380,12 @@ class TravelAgent:
             if publish_outline:
                 async def report_day(day):
                     items = day.get('attractions')
-                    if day.get('date') != request.start_date or not isinstance(items, list) or not items:
+                    if not isinstance(day.get('date'), str) or not isinstance(items, list) or not items:
                         return
                     ids = [item.get('poi_id') for item in items if isinstance(item, dict)]
                     if len(ids) == len(items) and all(isinstance(id_, str) and id_ in candidates for id_ in ids):
                         await publish_outline(day['date'], [candidates[id_]['name'] for id_ in ids])
-                response = await call_model(model, messages, report, first_day=report_day)
+                response = await call_model(model, messages, report, day_ready=report_day)
             else:
                 response = await call_model(model, messages, report)
             return {"messages": [*context_updates, response]}

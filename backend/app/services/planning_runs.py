@@ -6,7 +6,7 @@ import logging
 import sqlite3
 from contextlib import closing
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from uuid import uuid4
 from ..models.schemas import TripPlan, TripRequest
 from .trip_repository import TripRepository, VersionConflict
@@ -202,6 +202,8 @@ async def execute_create(repo,owner,run_id,payload,progress,lease_token):
             plan=await _generate(request,run_id,progress)
         from .visit_advice import normalize_generated_advice
         normalize_generated_advice(plan)
+        if hasattr(progress, 'preview_schedule'):
+            progress.preview_schedule(plan)
         with phase_scope('pricing'):
             await _estimate_tickets(plan,progress)
         extra={}
@@ -344,18 +346,54 @@ async def _execute_observed(repo,owner,run_id,lease_token,row):
             logger.warning('Live planning metrics stopped: %s', type(exc).__name__)
 
     if body['kind'] == 'create':
+        outlines = {}
+
         async def publish_stops(date, names, phase):
             nonlocal first_day
             stamp = now()
             first_day = {'date': date, 'stops': names, 'phase': phase, 'travel_minutes': [None] * (len(names) - 1),
                          'ready_at': first_day['ready_at'] if first_day else stamp}
-            await database_call(owned_update, repo, owner, run_id, lease_token,
-                                {'route_preview': json.dumps(first_day, ensure_ascii=False), 'updated_at': stamp})
-            notify(run_id)
+            await save_preview(stamp)
+
+        async def save_preview(stamp):
+            async with progress_lock:
+                first_day['later_days'] = [outlines[i] for i in sorted(outlines)]
+                await database_call(owned_update, repo, owner, run_id, lease_token,
+                                    {'route_preview': json.dumps(first_day, ensure_ascii=False), 'updated_at': stamp})
+                notify(run_id)
 
         async def publish_outline(date, names):
-            if not first_day and date == body['request']['start_date']:
-                await publish_stops(date, names, 'outline')
+            start = datetime.fromisoformat(body['request']['start_date'])
+            for i in range(body['request']['travel_days']):
+                if date == (start + timedelta(days=i)).date().isoformat():
+                    if i == 0 and not first_day:
+                        await publish_stops(date, names, 'outline')
+                    elif i > 0 and i not in outlines:
+                        outlines[i] = {'date': date, 'number': i + 1, 'stops': names}
+                        if first_day:
+                            await save_preview(now())
+                    break
+
+        def preview_schedule(plan):
+            nonlocal first_day, preview_dirty
+            for i, day in enumerate(plan.days):
+                schedule = day.schedule
+                if not schedule or not schedule.items:
+                    continue
+                stops = [item.name for item in schedule.items]
+                if i == 0:
+                    minutes = [seg.duration_minutes if seg.status == 'verified' else None
+                               for seg in schedule.segments]
+                    first_day = {'date': day.date, 'stops': stops, 'phase': 'scheduled',
+                                 'ready_at': first_day['ready_at'] if first_day else now(),
+                                 'travel_minutes': minutes}
+                else:
+                    outlines[i] = {'date': day.date, 'number': i + 1, 'stops': stops}
+            if first_day:
+                first_day['later_days'] = [outlines[i] for i in sorted(outlines)]
+                preview_dirty = True
+
+        progress.preview_schedule = preview_schedule
 
         async def publish_first_day(day, stops):
             if day.date != body['request']['start_date'] or not stops or (first_day and first_day['phase'] == 'routing'):

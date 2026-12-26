@@ -38,6 +38,20 @@ class UsageTests(IsolatedAsyncioTestCase):
         self.assertEqual(len(json.loads(reply.content)['plan']['days']), 2)
         report.assert_awaited_once()
 
+    async def test_stream_reports_complete_days_once_across_split_keys(self):
+        from langchain_core.messages import AIMessageChunk
+        days = [{'date': str(i), 'attractions': [{'name': 'a} b'}]} for i in range(3)]
+        text = json.dumps({'days': days})
+        async def stream(_):
+            for chunk in [text[:12], text[12:18], text[18:39], text[39:]]:
+                yield AIMessageChunk(content=chunk)
+        report = AsyncMock()
+        stage = AsyncMock()
+        reply = await call_model(SimpleNamespace(astream=stream), [], stage, day_ready=report)
+        self.assertEqual(reply.content, text)
+        self.assertEqual([c.args[0] for c in report.await_args_list], days)
+        self.assertIn('第 3 天', stage.await_args.args[0])
+
     async def test_ticket_price_supplement_is_included_in_model_usage(self):
         from app.services.place_facts import estimate_ticket_prices
         plan=TripPlan.model_validate(PLAN)
