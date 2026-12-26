@@ -117,7 +117,7 @@
         <a-button size="small" @click="loadPrep">重试</a-button>
       </div>
     </div>
-    <TicketQueryPanel v-if="ticketContext" :open="true" :trip-id="savedId" :version="savedVersion" :day-date="ticketContext.date" :item-id="ticketContext.id" :name="ticketContext.name" :place="ticketPlace" :fixed-time="ticketPlace?.fixed_start_time" :entry-window="ticketPlace?.entry_window" :bookings="ticketBookings" :disabled="busy || editMode || diyMode" @saved="entrySaved" @close="ticketContext = null" />
+    <TicketQueryPanel v-if="ticketContext" :jobs="ticketJobs" :open="true" :trip-id="savedId" :version="savedVersion" :day-date="ticketContext.date" :item-id="ticketContext.id" :name="ticketContext.name" :place="ticketPlace" :fixed-time="ticketPlace?.fixed_start_time" :entry-window="ticketPlace?.entry_window" :bookings="ticketBookings" :disabled="busy || editMode || diyMode" @saved="entrySaved" @close="ticketContext = null" />
     <WeatherAdvicePanel v-if="workspaceView === 'daily' && weatherAdvice" :advice="weatherAdvice" :disabled="saving || chatLoading || runBusy" @apply="applyWeatherCandidate" @close="weatherAdvice = null" />
     <div v-show="workspaceView === 'budget'" id="budget" class="extras-panel">
       <TripCostPanel :trip-id="savedId" :version="savedVersion" :plan="tripPlan" :request="savedRequest" :report="costReport" :disabled="busy || editMode || diyMode" :enriching="enriching" @report="applyCostPreview" @enrich="enrichPrices" @saved="hotelQuotesSaved" />
@@ -160,7 +160,7 @@
                 <div><strong>参观前先确认</strong><span>{{ dayPreparation(day).map(item => item.name).join('、') }} · 预约与入内条件尚需确认</span></div>
                 <button type="button" :disabled="prepLoading" @click="openPrep">{{ prepLoading ? '读取中…' : '查看要求与清单 ↗' }}</button>
               </aside>
-              <DayTimeline :availability-issue="dayVenueIssue(day)" :admissions="admissionStatuses[day.date]" :day="day" :editing="editMode" :selected-id="selectedStop" :ticket-enabled="!!savedId && !busy && !diyMode" :actions-disabled="busy || editMode || diyMode" :load-photo="loadTimelinePhoto" @select="focusStop" @tickets="id => openTickets(day, id)" @fix="openFixes(index)" @recheck="recheckSchedule" />
+              <DayTimeline :quotes="quoteLabels[day.date]" :availability-issue="dayVenueIssue(day)" :admissions="admissionStatuses[day.date]" :day="day" :editing="editMode" :selected-id="selectedStop" :ticket-enabled="!!savedId && !busy && !diyMode" :actions-disabled="busy || editMode || diyMode" :load-photo="loadTimelinePhoto" @select="focusStop" @tickets="id => openTickets(day, id)" @fix="openFixes(index)" @recheck="recheckSchedule" />
               <div v-if="!day.schedule" class="day-flow" aria-label="当天游览和用餐顺序">
                 <div v-for="(stop, stopIndex) in dayFlow(day)" :key="`${stopIndex}-${stop.label}`" class="day-flow-stop" :class="`day-flow-${stop.type}`" :title="stop.label">
                   <span class="day-flow-kicker">{{ stop.kicker }}</span>
@@ -521,6 +521,7 @@ import { officialPriceNeedsUpdate } from '@/utils/factDescription'
 import { applicableHotelQuote } from '@/utils/hotelQuote'
 import { buildHandbookHtml, buildIcs, downloadFile } from '@/utils/handbook'
 import { apiUrl } from '@/services/api'
+import { quoteJobs } from '@/utils/quoteJobs'
 import { lazyFeature } from '@/utils/lazyFeature'
 
 const TicketQueryPanel = lazyFeature(() => import('@/components/TicketQueryPanel.vue'), '门票查询')
@@ -546,6 +547,21 @@ const savedRequest = ref<TripFormData | undefined>()
 const versions = ref<TripVersion[]>([])
 const workspaceView = ref<'daily' | 'budget' | 'prep' | 'history'>('daily')
 let runDisposed = false
+const quoteLabels = ref<Record<string, Record<string, string>>>({})
+watch([savedId, savedVersion], () => { quoteLabels.value = {} }, { flush: 'sync' })
+const ticketJobs = quoteJobs(
+  ([trip, version]) => !runDisposed && savedId.value === trip && savedVersion.value === version,
+  ([, , date, id, visit], name, state) => {
+    if (date === visit) {
+      const labels = quoteLabels.value[date] ??= {}
+      labels[id] = state === 'pending' ? '查价中…' : state === 'failed' ? '查价未完成' : '查询结果已返回'
+    }
+    if (state !== 'pending' && (!ticketContext.value || ticketContext.value.id !== id || ticketContext.value.date !== date)) {
+      if (state === 'failed') message.warning(name + ' · 查价未完成，可重新打开查看')
+      else message.success(name + ' · ' + visit + ' 的查询结果已返回')
+    }
+  }
+)
 const saving = ref(false)
 const loadError = ref('')
 const lastSummary = ref<string[]>([])

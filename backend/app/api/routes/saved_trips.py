@@ -345,11 +345,15 @@ async def ticket_query(trip_id: str, body: TicketQuery, owner=Depends(owner_toke
 @router.get('/{trip_id}/ticket-query', summary='读取后台门票查询状态，不重复请求供应商')
 async def ticket_query_status(trip_id: str, base_version: int = Query(ge=1), day_date: str = Query(pattern=r'^\d{4}-\d{2}-\d{2}$'),
                               item_id: str = Query(min_length=1, max_length=200), visit_date: date = Query(),
-                              owner=Depends(owner_token), repo=Depends(repository)):
-    from ...services.meituan_travel import query_status, MeituanError
+                              owner=Depends(owner_token), repo=Depends(repository), wait: bool = False):
+    from ...services.meituan_travel import query_status, wait_for_query, MeituanError
     body = TicketQuery(base_version=base_version, day_date=day_date, item_id=item_id, visit_date=visit_date)
     city, query, context = await _ticket_context(trip_id, body, owner, repo)
     try:
+        if wait:
+            await wait_for_query(city, query)
+            # A booking, edit, or date rollover may have occurred during the wait.
+            city, query, context = await _ticket_context(trip_id, body, owner, repo)
         return {**query_status(city, query), **context}
     except MeituanError as error:
         raise HTTPException(error.status, str(error), headers={'Retry-After': '60'} if error.status == 429 else None) from None

@@ -130,11 +130,19 @@ def query_status(city, query):
     cached = _cached(key)
     if cached is not None: return {'status': 'completed', **cached}
     if key in _inflight:
-        return {'status': 'pending', 'elapsed_seconds': round(time.monotonic()-_started[key], 1), 'retry_after_seconds': 3}
+        return {'status': 'pending', 'can_wait': True, 'elapsed_seconds': round(time.monotonic()-_started[key], 1), 'retry_after_seconds': 3}
     failure = _failures.get(key)
     if failure and time.monotonic()-failure[0] < CACHE_SECONDS:
         raise MeituanError(failure[1], failure[2])
     return {'status': 'not_started'}
+
+
+async def wait_for_query(city, query, timeout=3):
+    # Only wait on existing work. A disconnected reader must not cancel a shared job.
+    key, _ = _query_key(city, query)
+    task = _inflight.get(key)
+    if task is not None:
+        await asyncio.wait({task}, timeout=timeout)
 
 
 def start_query(city, query):
@@ -142,7 +150,7 @@ def start_query(city, query):
     if status['status'] != 'not_started': return status
     key, token = _query_key(city, query)
     _start(key, city, query, token)
-    return {'status': 'pending', 'elapsed_seconds': 0, 'retry_after_seconds': 1}
+    return {'status': 'pending', 'can_wait': True, 'elapsed_seconds': 0, 'retry_after_seconds': 1}
 
 
 def retry_query(city, query):

@@ -1,8 +1,8 @@
 import type { TicketQueryState, TicketQueryResult } from '../services/trips'
 import { TripServiceError } from './serviceError.ts'
 
-/** Start once; polling never creates a provider query. Closing the panel stops polling. */
-export async function awaitTicketQuery(start: () => Promise<TicketQueryState>, poll: () => Promise<TicketQueryState>,
+/** Start once; polling never creates a provider query. The result page owns the watcher, even while the panel is closed. */
+export async function awaitTicketQuery(start: () => Promise<TicketQueryState>, poll: (wait: boolean) => Promise<TicketQueryState>,
   active: () => boolean, progress: (seconds: number) => void,
   pause: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms)),
   connection: (recovering: boolean) => void = () => {}) {
@@ -23,10 +23,12 @@ export async function awaitTicketQuery(start: () => Promise<TicketQueryState>, p
     if (state && state.status !== 'pending') throw new Error('后台查询记录已结束，请手动重新查询')
     if (state) progress(state.elapsed_seconds ?? 0)
     // Read immediately after an ambiguous submit; subsequent failures back off.
-    if (state || failures > 1) await pause(failures ? 3000 : Math.max(1, state?.retry_after_seconds ?? 3) * 1000)
+    const wait = state?.can_wait === true && !failures
+    if (failures && (state || failures > 1)) await pause(3000)
+    else if (state && !wait) await pause(Math.max(1, state.retry_after_seconds ?? 3) * 1000)
     if (!active()) return null
     try {
-      const next = await poll()
+      const next = await poll(wait)
       if (!active()) return null
       state = next
       failures = 0

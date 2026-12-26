@@ -21,6 +21,28 @@ from test_travel_agent import PLAN, REQUEST
 
 
 class ProviderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_wait_is_read_only_and_cancellation_does_not_cancel_shared_query(self):
+        release = asyncio.Event()
+        async def fetch(*args):
+            await release.wait()
+            return {'content':'已返回'}
+        with patch.object(service, '_fetch', side_effect=fetch) as upstream:
+            await service.wait_for_query('杭州', '尚未发起')
+            upstream.assert_not_called()
+            state = service.start_query('杭州', '等待测试')
+            self.assertTrue(state['can_wait'])
+            await service.wait_for_query('杭州', '等待测试', timeout=0)
+            waiter = asyncio.create_task(service.wait_for_query('杭州', '等待测试'))
+            await asyncio.sleep(0)
+            waiter.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await waiter
+            self.assertEqual(service.query_status('杭州', '等待测试')['status'], 'pending')
+            release.set()
+            await service.wait_for_query('杭州', '等待测试')
+            self.assertEqual(service.query_status('杭州', '等待测试')['content'], '已返回')
+            upstream.assert_awaited_once()
+
     async def test_explicit_refresh_replaces_cached_quote_and_shares_the_request(self):
         async def quote(price):
             return dict(content=price, source='meituan', queried_at='2026-12-01T00:00:00Z', cached=False)
@@ -169,6 +191,21 @@ class TicketApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self):
         await self.client.aclose(); self.folder.cleanup()
+
+    async def test_wait_rechecks_trip_version_before_returning(self):
+        original = saved_trips._ticket_context
+        checks = 0
+        async def context(*args):
+            nonlocal checks
+            checks += 1
+            if checks == 2:
+                raise saved_trips.HTTPException(409, '行程已变化')
+            return await original(*args)
+        with patch.object(saved_trips, '_ticket_context', side_effect=context), patch.object(service, 'wait_for_query') as wait:
+            response = await self.client.get(self.url, params={**self.body, 'wait':True})
+            self.assertEqual(response.status_code, 409)
+            wait.assert_awaited_once()
+            self.assertEqual(checks, 2)
 
     async def test_query_uses_saved_identity_and_does_not_write_price_booking_or_version(self):
         result={'content':'[购买](http://dpurl.cn/demo)','source':'meituan','queried_at':'2026-10-22T00:00:00Z','cached':False}

@@ -21,7 +21,7 @@
             <div class="stop-text">
             <div class="stop-title">
               <h4><button type="button" :aria-pressed="selectedId === item.id" :aria-label="`在地图查看${item.name}`" @click="emit('select', item.id)">{{ item.name }}<span aria-hidden="true"> ↗</span></button></h4>
-              <button v-if="ticketEnabled && !editing && item.kind === 'attraction'" type="button" class="stop-ticket" @click="emit('tickets', item.id)">门票与预约</button>
+              <button v-if="ticketEnabled && !editing && item.kind === 'attraction'" type="button" class="stop-ticket" @click="emit('tickets', item.id)">门票与预约<template v-if="quotes?.[item.id]"> · {{ quotes[item.id] }}</template></button>
             </div>
             <p class="stop-meta">
               {{ item.kind === 'hotel' && item.duration_minutes === 0 ? (i === 0 ? '从住宿出发' : '返回住宿') : kindLabel(item.kind) }}<template v-if="item.duration_minutes > 0"> {{ item.duration_minutes }} 分钟<template v-if="item.end_time"> · 至 {{ item.end_time }}</template></template><template v-if="item.fixed"> · {{ entryLabel(item.id) }}</template>
@@ -65,7 +65,7 @@ import PlaceThumbnail from '@/components/PlaceThumbnail.vue'
 import { distanceText, legText, routeTitle, modeLabel } from '@/utils/route'
 import { waitingBefore } from '@/utils/scheduleWait'
 import { visitGateLabel, routeGateLabel, officialGateUrl } from '@/utils/routingPoints'
-const props = defineProps<{ day: DayPlan; editing: boolean; selectedId?: string; availabilityIssue?: string; ticketEnabled?: boolean; actionsDisabled?: boolean; loadPhoto: (name: string) => Promise<string | null>; admissions?: Record<string, AdmissionStatus> }>()
+const props = defineProps<{ day: DayPlan; quotes?: Record<string, string>; editing: boolean; selectedId?: string; availabilityIssue?: string; ticketEnabled?: boolean; actionsDisabled?: boolean; loadPhoto: (name: string) => Promise<string | null>; admissions?: Record<string, AdmissionStatus> }>()
 const emit = defineEmits<{ select: [id: string]; tickets: [id: string]; fix: []; recheck: [] }>()
 const stops = computed(() => {
   const schedule = props.day.schedule

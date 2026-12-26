@@ -15,12 +15,12 @@
           <div class="section-heading"><h3>正在读取票种与价格</h3><span>美团</span></div>
           <div v-for="i in 2" :key="i" class="offer-skeleton" aria-hidden="true"><span></span><span></span><span></span></div>
           <p v-if="reconnecting">连接暂时中断，正在恢复已发起的查询。可以关闭窗口稍后查看。</p>
-          <p v-else>后台查询中 · 已等待 {{ elapsed }} 秒。官方须知可先阅读；关闭窗口不会重复发起查询。</p>
+          <p v-else>后台查询中 · 已等待 {{ elapsed }} 秒。官方须知可先阅读；可以关闭窗口，结果会在行程页提示。</p>
         </div>
         <div v-if="error" role="alert" class="query-error"><strong>{{ result ? '更新失败，保留上次报价' : '暂时无法显示查询结果' }}</strong><p>{{ error }}</p><button type="button" @click="search(true)">再试一次 ↗</button></div>
         <template v-if="result">
           <div v-if="availabilityNotes.length" class="query-error" role="note"><strong>日期与可订限制</strong><p v-for="(note, index) in availabilityNotes" :key="index"><ProviderText :content="note" /></p></div>
-          <div class="section-heading"><h3>{{ offers.length ? '门票与套餐' : referencePrices.length ? '门票价格参考' : '平台入口' }}<span v-if="offers.length" class="offer-count">{{ offers.length }}</span></h3><span>美团 · {{ result.cached ? '最近查询' : '更新于' }} {{ queryTime }}</span></div>
+          <div class="section-heading"><h3>{{ offers.length ? '门票与套餐' : referencePrices.length ? '门票价格参考' : '平台入口' }}<span v-if="offers.length" class="offer-count">{{ offers.length }}</span></h3><span>美团 · {{ result.cached ? '历史查询 · 非实时' : '更新于' }} {{ queryTime }}</span></div>
           <div v-if="!offers.length && referencePrices.length" class="reference-prices" aria-label="平台票价参考">
             <p>平台提供的政策价格，按季节或票种分列，非实时可购报价。</p>
             <div v-for="(price, index) in referencePrices" :key="index" class="reference-price"><div><h4>{{ price.title }}</h4><small v-if="price.condition">{{ price.condition }}</small></div><strong>{{ price.price }}</strong></div>
@@ -48,7 +48,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, onUnmounted } from 'vue'
 import { queryTickets, readTicketQuery, type TicketQueryState, type TicketQueryResult } from '@/services/trips'
-import { awaitTicketQuery } from '@/utils/ticketQuery'
+import { quoteKey, type quoteJobs } from '@/utils/quoteJobs'
 import { lastQuote, rememberQuote } from '@/utils/ticketSnapshots'
 import { officialTicketReference } from '@/utils/factDescription'
 import { providerTokens, ticketOffers, ticketPriceReferences, ticketAvailabilityNotes } from '@/utils/providerContent'
@@ -57,7 +57,7 @@ import OfficialAdmissionPanel from './OfficialAdmissionPanel.vue'
 import EntryTimingPanel from './EntryTimingPanel.vue'
 import TicketBookingPanel from './TicketBookingPanel.vue'
 import type { SavedTrip, TicketBooking, Attraction } from '@/types'
-const props = defineProps<{ open: boolean; tripId: string; version: number; dayDate: string; itemId: string; name: string; fixedTime?: string | null; entryWindow?: { start: string; end: string } | null; bookings?: TicketBooking[]; disabled?: boolean; place?: Attraction }>()
+const props = defineProps<{ jobs: ReturnType<typeof quoteJobs>; open: boolean; tripId: string; version: number; dayDate: string; itemId: string; name: string; fixedTime?: string | null; entryWindow?: { start: string; end: string } | null; bookings?: TicketBooking[]; disabled?: boolean; place?: Attraction }>()
 const emit = defineEmits<{ close: []; saved: [trip: SavedTrip] }>()
 const entryWorking = ref(false)
 const bookingWorking = ref(false)
@@ -87,7 +87,8 @@ onUnmounted(() => { generation++ })
 watch(() => [props.open, props.tripId, props.dayDate, props.itemId], () => {
   visitDate.value = props.dayDate < today ? today : props.dayDate
 }, { immediate: true })
-const snapshotKey = computed(() => JSON.stringify([props.tripId, props.dayDate, props.itemId, props.name, visitDate.value]))
+const queryArgs = computed(() => [props.tripId, props.version, props.dayDate, props.itemId, visitDate.value] as const)
+const snapshotKey = computed(() => quoteKey(queryArgs.value, props.name))
 watch(() => [props.open, props.version, snapshotKey.value], async () => {
   const current = ++generation
   loading.value = false
@@ -95,6 +96,10 @@ watch(() => [props.open, props.version, snapshotKey.value], async () => {
   error.value = ''
   result.value = props.open ? lastQuote(snapshotKey.value) : null
   if (!props.open || !props.itemId || !visitDate.value || visitDate.value < today) return
+  if (props.jobs.pending(snapshotKey.value)) {
+    await search()
+    return
+  }
   // Read only. Opening a place or switching dates never starts a supplier request.
   try {
     const state = await readTicketQuery(props.tripId, props.version, props.dayDate, props.itemId, visitDate.value)
@@ -113,13 +118,14 @@ async function search(retry = false, resume?: TicketQueryState) {
   const request = ++generation
   loading.value = true; reconnecting.value = false; elapsed.value = 0; error.value = ''
   try {
-    const args = [props.tripId, props.version, props.dayDate, props.itemId, visitDate.value] as const
-    const response = await awaitTicketQuery(() => resume ? Promise.resolve(resume) : queryTickets(...args, retry), () => readTicketQuery(...args),
-      () => request === generation && props.open, seconds => { elapsed.value = seconds }, undefined,
-      recovering => { reconnecting.value = recovering })
+    const args = queryArgs.value
+    const response = await props.jobs.run(args, props.name,
+      () => resume ? Promise.resolve(resume) : queryTickets(...args, retry),
+      wait => readTicketQuery(...args, wait),
+      seconds => { if (request === generation) elapsed.value = seconds },
+      recovering => { if (request === generation) reconnecting.value = recovering })
     if (!response || request !== generation) return
-    if (response.version !== props.version || response.item_id !== props.itemId || response.visit_date !== visitDate.value) throw new Error('行程或查询日期已变化，请重新查询')
-    showQuote(response)
+    result.value = response
   } catch (e: any) { if (request === generation) error.value = e.message || '查询失败，请稍后重试' }
   finally { if (request === generation) loading.value = false }
 }
