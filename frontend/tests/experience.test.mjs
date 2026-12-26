@@ -39,3 +39,29 @@ test('transport totals require complete verified segments', () => {
   day.segments = []
   assert.equal(travelMinutes(day),null)
 })
+
+import { todayRoute } from '../src/utils/today.ts'
+import { travelDefaults } from '../src/utils/travelDefaults.ts'
+test('defaults isolate travel choices from trip data', () => {
+  const data = {city:'北京',reference_content:'private',preferences:['美食'],daily_start_time:'09:00',daily_end_time:'18:00',buffer_minutes:10,transportation:'步行',accommodation:'民宿'}
+  const saved = travelDefaults(data)
+  data.preferences.push('自然')
+  assert.deepEqual(saved.preferences,['美食'])
+  assert.equal(saved.city,undefined)
+  assert.equal(saved.reference_content,undefined)
+  assert.equal(travelDefaults({...data,daily_end_time:'06:00'}),null)
+})
+test('today follows the plan, including transfers and unavailable times', () => {
+  const days = [{date:'2026-10-01',attractions:[],meals:[],schedule:{status:'feasible',segments:[],items:[
+    {id:'a',name:'湖',start_time:'09:00',end_time:'10:00',duration_minutes:60},
+    {id:'b',name:'塔',start_time:'11:00',end_time:'12:00',duration_minutes:60}
+  ]}}]
+  const at = t => todayRoute(days,days[0].date,t)
+  assert.equal(todayRoute(days,'2026-10-02','09:00'),null)
+  assert.equal(at('09:30').stops.length,2)
+  assert.equal(at('10:00').stops[0].item.id,'b')
+  assert.equal(at('10:01').stops[0].url,'')
+  assert.equal(at('12:00').stops.length,0)
+  days[0].schedule.status='conflict'
+  assert.equal(at('09:30').stops.length,0)
+})

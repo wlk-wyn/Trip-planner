@@ -147,6 +147,15 @@
       </div>
       <div class="settings-disclosure" :class="{ 'is-open': detailsOpen }" :inert="!detailsOpen" :aria-hidden="!detailsOpen">
         <div class="settings-disclosure-inner">
+          <div v-if="detailsMounted" class="defaults">
+            <small>此浏览器的常用偏好 · 交通、住宿、兴趣与每日时间</small>
+            <button type="button" :disabled="loading || intakeLoading" @click="manageDefaults('save')">保存当前偏好</button>
+            <template v-if="defaults">
+              <button type="button" :disabled="loading || intakeLoading" @click="manageDefaults('apply')">应用偏好</button>
+              <button type="button" @click="manageDefaults('clear')">清除</button>
+              <small>{{ defaults.transportation }} · {{ defaults.accommodation }} · {{ defaults.daily_start_time }}–{{ defaults.daily_end_time }} · 缓冲 {{ defaults.buffer_minutes }} 分钟 {{ defaults.preferences.join('、') }}</small>
+            </template>
+          </div>
           <AdvancedTripSettings v-if="detailsMounted" :form-data="formData" :loading="loading" @submit="handleSubmit" />
         </div>
       </div>
@@ -278,7 +287,30 @@ const cropEnd = ref({ x: 0, y: 0 })
 const cropHasSelection = ref(false)
 const isDragging = ref(false)
 
+import { travelDefaults } from '@/utils/travelDefaults'
 const form = useTripForm()
+const defaultsKey = 'travel.defaults.v1'
+const defaults = ref<ReturnType<typeof travelDefaults>>(null)
+try { defaults.value = travelDefaults(JSON.parse(localStorage.getItem(defaultsKey) || 'null')) }
+catch { /* Optional preferences may be unavailable. */ }
+function manageDefaults(action: 'save' | 'apply' | 'clear') {
+  try {
+    if (action === 'apply' && defaults.value) {
+      Object.assign(form.formData, travelDefaults(defaults.value))
+      message.success('已应用到本次旅行')
+    } else if (action === 'clear') {
+      localStorage.removeItem(defaultsKey)
+      defaults.value = null
+      message.success('已清除保存的偏好，本次填写不变')
+    } else if (action === 'save') {
+      const snapshot = travelDefaults(form.formData)
+      if (!snapshot) { message.warning('请检查交通、住宿和每日时间设置'); return }
+      localStorage.setItem(defaultsKey, JSON.stringify(snapshot))
+      defaults.value = snapshot
+      message.success('已保存在此浏览器')
+    }
+  } catch { message.error('浏览器无法保存偏好，请检查存储权限') }
+}
 const {
   formData, tripIdea, intakeHistory, budgetPending, pasteText, referenceSources, referenceCandidates,
   refsAnalyzing, refsError, addSource, addPastedSource, prepareReferences

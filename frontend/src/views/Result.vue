@@ -125,6 +125,7 @@
     <div v-show="workspaceView === 'daily'" class="result-layout">
       <div class="main-content">
         <section id="daily-itinerary" class="daily-itinerary" aria-label="每日行程">
+          <TodayRoute v-if="!editMode && !diyMode" :days="tripPlan.days" @show="selectDay" />
           <div class="day-tabs" role="tablist" aria-label="选择旅行日期">
             <button v-for="(day, index) in tripPlan.days" :key="index" :id="`day-tab-${index}`" type="button" role="tab" :aria-selected="activeDays[0] === index" :aria-controls="`day-${index}`" :tabindex="activeDays[0] === index ? 0 : -1" :class="{ selected: activeDays[0] === index, 'drop-target': dropDay === index }" @click="selectDay(index)" @keydown="handleDayTabKey($event, index)" @dragover="onTabDragOver($event, index)" @dragleave="dropDay === index && (dropDay = -1)" @drop="onTabDrop($event, index)"><span class="tab-date">第 {{ index + 1 }} 天 · {{ formatDayDate(day.date) }}</span></button>
           </div>
@@ -383,6 +384,12 @@
       </div>
     </div>
 
+    <div v-else-if="readingTrip" class="empty-state" role="status">正在读取行程…</div>
+    <div v-else-if="loadError" class="empty-state" role="alert">
+      <p>{{ loadError }}</p>
+      <a-button type="primary" @click="loadTrip">重新读取</a-button>
+      <a-button @click="goBack">返回首页</a-button>
+    </div>
     <a-empty v-else class="empty-state">
       <template #image>
         <div class="empty-icon"></div>
@@ -506,6 +513,7 @@ import type { TripAdmissions } from '@/types/admission'
 import DayArrange from '@/components/DayArrange.vue'
 import WeatherAdvicePanel from '@/components/WeatherAdvicePanel.vue'
 import TripPrepPanel from '@/components/TripPrepPanel.vue'
+import TodayRoute from '@/components/TodayRoute.vue'
 import AgentPanel from '@/components/AgentPanel.vue'
 import ConflictFixPanel from '@/components/ConflictFixPanel.vue'
 import { useMotionPreference } from '@/utils/motionPreference'
@@ -999,12 +1007,21 @@ function retryMapTiles() {
   void refreshMaps()
 }
 
-onMounted(async () => {
+const readingTrip = ref(true)
+onMounted(loadTrip)
+async function loadTrip() {
+  readingTrip.value = true
+  loadError.value = ''
+  try { await initializeTrip() }
+  catch { loadError.value = '暂时无法读取行程，请稍后重试' }
+  finally { readingTrip.value = false }
+}
+async function initializeTrip() {
   const requested = typeof route.query.trip === 'string' ? route.query.trip : ''
   const id = requested || localStorage.getItem('activeTripId') || ''
   if (id) {
     try { const trip = takeFreshPlan(id, localStorage.getItem('tripOwner') || '') ?? await readTrip(id); if (runDisposed) return; applySaved(trip) }
-    catch(e: any) { loadError.value = e.message + '。请返回规划页重新打开旅行。'; return }
+    catch(e: any) { loadError.value = e.message || '行程暂时无法读取'; return }
     // Version history is secondary; load it alongside the map instead of before it.
     void loadVersions().catch(() => { loadError.value = '行程已载入，修改记录暂时无法读取' })
   } else {
@@ -1027,7 +1044,7 @@ onMounted(async () => {
   void initMap()
   void reconnectRun()
   window.addEventListener('keydown', onUndoKey)
-})
+}
 
 onUnmounted(() => {
   runDisposed = true

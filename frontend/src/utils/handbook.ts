@@ -12,7 +12,7 @@ const escape = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, c => 
 const kindLabel = { attraction: '游览', meal: '用餐', hotel: '住宿' } as Record<string, string>
 
 /** Places of a day keyed by schedule item id (hotel start/end share one place). */
-function placesById(day: Day): Record<string, Place> {
+export function placesById(day: Day): Record<string, Place> {
   const map: Record<string, Place> = {}
   for (const place of [...day.attractions, ...day.meals, ...(day.hotel ? [day.hotel] : [])]) {
     const id = place.item_id || ''
