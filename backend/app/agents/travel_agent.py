@@ -149,6 +149,44 @@ class TravelAgent:
     async def _check_schedule(self, plan, request, progress=None):
         return await validate_schedule(plan, request, progress=progress)
 
+    async def _review_split_area(self, plan, request, candidates, progress):
+        from ..services.area_review import area_options, adopt_area_choices, local_area_choice
+        from ..services.observability import record_event
+        try:
+            review = area_options(plan, request, candidates)
+            if not review:
+                return plan
+            index, targets, options = review
+            if progress:
+                await progress('检查同一景区是否分散到不同天')
+            local = local_area_choice(plan, request, review)
+            if local:
+                record_event('area_review_local_adopted')
+                return local
+            record_event('area_review_attempts')
+            prompt = ('仅从候选中为当天重复景区的自动选点挑选替代，按原顺序返回等量不同ID。'
+                      '保留用户点名和必去地点，不违反偏好和避开要求。优先附近同片区、适合原停留时长的游览主体，'
+                      '不要门口、设施、同一地点别名或其他天已去的景区。无合适组合返回空列表。仅输出JSON {"ids":[]}。')
+            data = {'需求': request.free_text_input, '偏好': request.preferences, '日期': plan.days[index].date,
+                    '各天': [[p.name for p in d.attractions] for d in plan.days],
+                    '待替换': [[p.name, p.visit_duration] for p in targets],
+                    '候选': [[key, p.name, p.address, p.location.longitude, p.location.latitude] for key, p in options.items()]}
+            settings = _day_trip_options(request, None, True)
+            reviewer = self.llm.bind(**settings) if settings and hasattr(self.llm, 'bind') else self.llm
+            response = await asyncio.wait_for(call_model(reviewer, [SystemMessage(content=prompt),
+                HumanMessage(content=json.dumps(data, ensure_ascii=False))]), timeout=5)
+            result = adopt_area_choices(plan, review, _read_json(str(response.content)).get('ids'))
+            if result:
+                record_event('area_review_adopted')
+                return result
+        except asyncio.TimeoutError:
+            record_event('area_review_timeouts')
+        except (ValueError, TypeError, KeyError):
+            record_event('area_review_invalid')
+        except Exception:
+            record_event('area_review_unavailable')
+        return plan
+
     async def _review_draft_density(self,plan,request,progress=None):
         from ..services.draft_density import density_rows,review_context,apply_density_review,order_before_review
         from ..services.observability import record_event
@@ -523,6 +561,7 @@ class TravelAgent:
                         plan, region_days = prepare_regions(plan, request)
                         if region_days:
                             preparation_notes.append('初稿已按地理邻近整理景点，实际交通仍以查询结果为准。')
+                        plan = await self._review_split_area(plan, request, evidence['by_id']['attractions'].values(), progress)
                         plan = prepare_evening(plan, request)
                         working = plan
                     await self.planner._align_meals_to_route(working, protected_ids=protected_meal_ids(working, request), request=request)

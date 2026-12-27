@@ -65,6 +65,42 @@ class AttractionCandidateTests(unittest.TestCase):
         self.assertEqual(before, plan.model_dump())
         self.assertTrue(overlap_issues(plan, REQUEST))
 
+    def test_full_area_title_groups_different_parents_without_faking_a_link(self):
+        request = REQUEST.model_copy(update={'travel_days': 3})
+        a = dict(CHILD, name='杭州西湖风景名胜区-涌金公园')
+        b = dict(CHILD, poi_id='other', parent_poi_id='branch', name='杭州西湖风景名胜区-掇景园')
+        c = dict(CHILD, poi_id='third', parent_poi_id=None, name='九溪十八涧', address='杭州西湖风景名胜区九溪烟树南侧')
+        advice = candidate_scope_advice([a,b,c], request)
+        self.assertEqual(advice['same_area_groups'], [[a['poi_id'], 'other', 'third']])
+        self.assertEqual(advice['observed_parent_pairs'], [])
+        self.assertIsNone(c['parent_poi_id'])
+
+    def test_nested_scenic_links_stop_at_stale_or_cyclic_evidence(self):
+        request = REQUEST.model_copy(update={'travel_days': 3, 'free_text_input': '轻松游'})
+        branch = dict(CHILD, poi_id='branch')
+        leaf = dict(CHILD, poi_id='leaf', parent_poi_id='branch')
+        advice = candidate_scope_advice([CHILD, branch, leaf], request)
+        self.assertEqual(advice['same_area_groups'], [[CHILD['poi_id'], 'branch', 'leaf']])
+        for change in [dict(observed_at=None), dict(parent_poi_id='leaf')]:
+            self.assertIsNone(candidate_scope_advice([CHILD, dict(branch, **change), leaf], request))
+
+    def test_sibling_groups_do_not_require_parent_in_search_results(self):
+        from app.agents.planning_context import candidate_scope_context
+        request = REQUEST.model_copy(update={'travel_days': 3, 'free_text_input': '轻松逛公园'})
+        other = dict(CHILD, name='御花园', poi_id='B000Z12345')
+        advice = candidate_scope_advice([CHILD, other], request)
+        self.assertEqual(advice['same_area_groups'], [[CHILD['poi_id'], other['poi_id']]])
+        self.assertEqual(advice['observed_parent_pairs'], [])
+        hint = candidate_scope_context([], advice)
+        self.assertIsNone(candidate_scope_context([hint], advice))
+        extra = dict(other, poi_id='B000Z12346')
+        update = candidate_scope_context([hint], candidate_scope_advice([CHILD, other, extra], request))
+        self.assertIn(extra['poi_id'], update.content)
+        for change in [dict(observed_at=None), dict(parent_poi_id='0'), dict(coordinates=[])]:
+            self.assertIsNone(candidate_scope_advice([CHILD, dict(other, **change)], request))
+        request.free_text_input = '故宫分两天游览'
+        self.assertIsNone(candidate_scope_advice([CHILD, other], request))
+
     def test_cross_query_scope_hint_uses_provider_pairs_without_removing_candidates(self):
         request=REQUEST.model_copy(update={'free_text_input':'每天最多两个主体景点'})
         rows=[copy.deepcopy(ROOT),copy.deepcopy(CHILD)];original=copy.deepcopy(rows)

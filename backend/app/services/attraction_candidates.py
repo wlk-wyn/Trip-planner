@@ -15,17 +15,22 @@ def requires_independent_stops(request):
     return bool(re.search(r'(?:最多|每天|每日).{0,8}(?:主体|独立)景点|(?:避免|不要|不).{0,10}重复.{0,10}(?:景点|园内|附属)', request.free_text_input or ''))
 
 
-def candidate_scope_advice(pois, request, *, now=None):
-    """Surface cross-query parent facts BEFORE drafting; never remove a candidate."""
-    if not requires_independent_stops(request):
-        return None
+def separate_visits_requested(request):
+    text = '\n'.join([request.free_text_input or '', request.reference_content or '',
+                      *(s.text or '' for s in request.reference_sources)])
+    return bool(re.search(r'(?<!不)(?<!避免)(?<!不要)(?:跨日|分[两二三四五2-5多]天|再访|重复去|重游|分开游|分不同天)', text))
+
+
+def area_links(pois, now=None):
+    """Build direct links only from fresh, geographically plausible observations."""
     from .fact_evidence import MAX_AGE_DAYS
     now = now or datetime.now(timezone.utc)
     by_id = {p.get('poi_id'): p for p in pois if p.get('poi_id')}
-    pairs = []
+    links = {}
     for child in by_id.values():
-        parent = by_id.get(parent_id(child.get('parent_poi_id'), child.get('poi_id')))
-        if not parent or not nearby_parent(child, parent):
+        identity = parent_id(child.get('parent_poi_id'), child.get('poi_id'))
+        parent = by_id.get(identity)
+        if not identity or not valid_coordinates(child) or (parent and not nearby_parent(child, parent)):
             continue
         try:
             stamp = datetime.fromisoformat(child.get('observed_at', '').replace('Z', '+00:00'))
@@ -33,18 +38,81 @@ def candidate_scope_advice(pois, request, *, now=None):
                 continue
         except (ValueError, TypeError, AttributeError):
             continue
-        visited, cursor = set(), child
-        while cursor and cursor.get('poi_id') not in visited:
-            visited.add(cursor.get('poi_id'))
-            cursor = by_id.get(parent_id(cursor.get('parent_poi_id'), cursor.get('poi_id')))
-        if cursor:
-            continue  # Cyclic provider metadata cannot establish containment.
-        pairs.append({'poi_id': child['poi_id'], 'parent_poi_id': parent['poi_id'],
-                      'explicitly_requested': explicit_choice(child, request)})
-    if not pairs:
+        links[child['poi_id']] = identity
+    return links
+
+
+def area_root(identity, links):
+    seen = set()
+    while identity in links:
+        if identity in seen:
+            return None
+        seen.add(identity)
+        identity = links[identity]
+    return identity
+
+
+def scenic_labels(pois):
+    """Conservative routing hint, never persisted as a provider relationship."""
+    labels = {}
+    for poi in pois:
+        # A full scenic-area title is stronger than a shared street, district or lake name.
+        for value in (poi.get('name'), poi.get('address')):
+            match = re.search(r'([一-鿿]{2,12}?(?:风景名胜区|风景区|旅游度假区|国家湿地公园))', value or '')
+            if match:
+                labels[poi.get('poi_id')] = match[1]
+                break
+    return labels
+
+
+def scenic_groups(pois, links):
+    labels = scenic_labels(pois)
+    titles = sorted(set(labels.values()), key=len)
+    roots = {}
+    for poi in pois:
+        key = poi.get('poi_id')
+        root = area_root(key, links)
+        if not key or not root:
+            continue
+        label = labels.get(key, '')
+        title = next((t for t in titles if label.endswith(t)), None)
+        if title:
+            roots.setdefault(root, title)
+    return roots
+
+
+def candidate_scope_advice(pois, request, *, now=None):
+    """Surface cross-query parent facts BEFORE drafting; never remove a candidate."""
+    independent = requires_independent_stops(request)
+    group_days = request.travel_days > 1 and request.reference_mode != 'strict' and not separate_visits_requested(request)
+    if not (independent or group_days):
         return None
-    return {'observed_parent_pairs': pairs[:20],
-            'guidance': '这些是已查询到的地图登记关系，不代表入内或预约保证。不要把未点名的景区整体和下属地点当作两个独立主体，也不要拆到不同天重复安排。多日游优先用已查到的不同具体游览点替代笼统景区名。明确点名、必去或用户指定的跨日安排应保留。最多N个是上限，不必凑满，可少选主体并放慢游览；不能为减少地点而丢弃必去要求。'}
+    by_id = {p.get('poi_id'): p for p in pois if p.get('poi_id')}
+    links = area_links(by_id.values(), now)
+    pairs, groups = [], {}
+    titles = scenic_groups(list(by_id.values()), links) if group_days else {}
+    for child_id, identity in links.items():
+        root = area_root(child_id, links)
+        if not root:
+            continue
+        if identity in by_id and independent:
+            pairs.append({'poi_id': child_id, 'parent_poi_id': identity,
+                          'explicitly_requested': explicit_choice(by_id[child_id], request)})
+    if group_days:
+        for key in by_id:
+            root = area_root(key, links)
+            if root and (key in links or root in titles):
+                groups.setdefault(titles.get(root, root), []).append(key)
+    siblings = [ids[:10] for ids in groups.values() if len(ids) > 1][:8]
+    if not pairs and not siblings:
+        return None
+    advice = {'observed_parent_pairs': pairs[:20],
+              'guidance': '这些是已查询到的地图登记关系，不代表入内或预约保证。不要把未点名的景区整体和下属地点当作两个独立主体，也不要拆到不同天重复安排。多日游优先用已查到的不同具体游览点替代笼统景区名。明确点名、必去或用户指定的跨日安排应保留。最多N个是上限，不必凑满，可少选主体并放慢游览；不能为减少地点而丢弃必去要求。'}
+    if siblings:
+        advice['same_area_groups'] = siblings
+        advice['guidance'] += ('same_area_groups按地图归属或完整景区名提示可能同区的地点ID。优先只在同一天选择该组中相邻的点，'
+                               '其他天优先选其他片区，必要时另查候选。遵守每天上限，不必选完一组，不删除必去点，不强行拼接相距很远的点。')
+    return advice
 
 
 def explicit_choice(poi, request=None, keyword=''):
@@ -66,17 +134,21 @@ def explicit_choice(poi, request=None, keyword=''):
     return any(len(alias) >= 3 and alias in text for alias in aliases)
 
 
-def nearby_parent(child, parent):
+def valid_coordinates(poi):
     try:
-        x, y = child['coordinates'], parent['coordinates']
-        if len(x) != 2 or len(y) != 2 or any(isinstance(v, bool) or not isinstance(v, (float, int)) or not math.isfinite(v) for v in [*x, *y]):
-            return False
-        if any(not -180 <= p[0] <= 180 or not -90 <= p[1] <= 90 for p in (x, y)):
-            return False
-        lat = math.radians((x[1] + y[1]) / 2)
-        return math.hypot((x[0]-y[0])*111.32*math.cos(lat), (x[1]-y[1])*110.57) <= 5
+        x, y = poi['coordinates']
+        return (all(type(v) in (int, float) and math.isfinite(v) for v in (x, y))
+                and -180 <= x <= 180 and -90 <= y <= 90)
     except (KeyError, TypeError, ValueError):
         return False
+
+
+def nearby_parent(child, parent):
+    if not valid_coordinates(child) or not valid_coordinates(parent):
+        return False
+    x, y = child['coordinates'], parent['coordinates']
+    lat = math.radians((x[1] + y[1]) / 2)
+    return math.hypot((x[0]-y[0])*111.32*math.cos(lat), (x[1]-y[1])*110.57) <= 5
 
 
 def select_candidates(pois, request=None, keyword=''):
@@ -154,7 +226,7 @@ def refine_overlaps(plan, request, candidates):
     from .fact_evidence import fact_state
     from ..models.schemas import Attraction, Location
     if (len(plan.days) < 2 or request.reference_mode != 'flexible' or has_day_instructions(request)
-            or re.search(r'跨日|分两天|再访|重复去|重游|分开游', request.free_text_input or '')):
+            or separate_visits_requested(request)):
         return []
     visits = [p for day in plan.days for p in day.attractions]
     occupied = {p.poi_id for p in visits} | {p.parent_poi_id for p in visits}

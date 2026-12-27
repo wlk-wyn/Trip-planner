@@ -31,7 +31,87 @@ def regional_plan():
     return TripPlan(**raw)
 
 
+class AreaReviewTests(unittest.IsolatedAsyncioTestCase):
+    async def test_explicit_nearby_theme_needs_no_second_model_call(self):
+        plan = RegionTests().area_plan([0, 2])
+        request = REQUEST.model_copy(update={'travel_days': 2, 'free_text_input': '喜欢公园'})
+        poi = dict(name='滨江公园', poi_id='a', category='公园', coordinates=[120, 30.24], address='湖路')
+        agent = make_agent(FakeModel([]))
+        with patch('app.agents.travel_agent.call_model', new=AsyncMock()) as model:
+            result = await agent._review_split_area(plan, request, [poi], None)
+            model.assert_not_called()
+        self.assertEqual(result.days[1].attractions[0].poi_id, 'a')
+        from app.services.area_review import area_options, local_area_choice
+        review = area_options(plan, request, [poi])
+        request.free_text_input = '不喜欢公园'
+        self.assertIsNone(local_area_choice(plan, request, review))
+
+    async def test_only_adopts_valid_results_and_keeps_original_on_timeout(self):
+        plan = RegionTests().area_plan([0, 2])
+        request = REQUEST.model_copy(update={'travel_days': 2})
+        poi = dict(name='花园公园', poi_id='a', category='公园', coordinates=[120, 30.24], address='湖路')
+        agent = make_agent(FakeModel([AIMessage(content='{"ids":["a"]}'), AIMessage(content='{"ids":["unknown"]}')]))
+        changed = await agent._review_split_area(plan, request, [poi], None)
+        self.assertEqual(changed.days[1].attractions[0].poi_id, 'a')
+        self.assertIs(await agent._review_split_area(plan, request, [poi], None), plan)
+        with patch('app.agents.travel_agent.call_model', new=AsyncMock(side_effect=TimeoutError)):
+            self.assertIs(await agent._review_split_area(plan, request, [poi], None), plan)
+
+
 class RegionTests(unittest.TestCase):
+    def area_plan(self, indices, *, stale=False):
+        from datetime import datetime, timezone, timedelta
+        from app.services.place_facts import apply_provider_facts
+        plan = regional_plan()
+        stamp = datetime.now(timezone.utc) - timedelta(days=31 if stale else 0)
+        for i, place in enumerate(p for d in plan.days for p in d.attractions):
+            place.location.longitude = 120 + (i % 2) * .001 + (i // 2) * .0001
+            if i in indices:
+                apply_provider_facts(place, dict(parent_poi_id='B023B13L9M', observed_at=stamp.isoformat()))
+        return plan
+
+    def test_area_choices_are_grounded_and_leave_no_partial_changes(self):
+        from app.services.area_review import area_options, adopt_area_choices
+        plan = self.area_plan([0, 1, 2, 3])
+        before = plan.model_dump()
+        poi = dict(name='花园公园', poi_id='a', category='公园', coordinates=[120, 30.24], address='湖路')
+        options = [poi, dict(poi, name='山水公园', poi_id='b'), dict(poi, name='远处公园', poi_id='c', coordinates=[120.1, 30.24]),
+                   dict(poi, name='园内公园', poi_id='d', parent_poi_id='B023B13L9M')]
+        review = area_options(plan, REQUEST, options)
+        self.assertEqual(set(review[2]), {'a', 'b', 'c'})
+        for ids in (None, ['a'], ['a','a'], ['a','c'], ['a','d'], ['fake','b']):
+            self.assertIsNone(adopt_area_choices(plan, review, ids))
+        result = adopt_area_choices(plan, review, ['a','b'])
+        self.assertEqual([p.poi_id for p in result.days[1].attractions], ['a','b'])
+        self.assertEqual(result.days[0], plan.days[0])
+        self.assertEqual([p.item_id for p in result.days[1].attractions], [p.item_id for p in plan.days[1].attractions])
+        self.assertIn('第2天', result.adjustment_notes[-1])
+        self.assertEqual(plan.model_dump(), before)
+        for text in ('必去西区乙', '分两天游览', '第二天去公园'):
+            self.assertIsNone(area_options(plan, REQUEST.model_copy(update={'free_text_input': text}), options))
+
+    def test_small_gain_can_join_scenic_siblings_without_changing_load(self):
+        plan = self.area_plan([0, 2])
+        grouped, changes = prepare_regions(plan, REQUEST)
+        self.assertEqual(changes, [0, 1])
+        self.assertEqual(sorted(sum(bool(p.parent_poi_id) for p in d.attractions) for d in grouped.days), [0, 2])
+        self.assertEqual([len(d.attractions) for d in grouped.days], [2, 2])
+        self.assertEqual(sorted(p.poi_id for d in grouped.days for p in d.attractions), ['p0','p1','p2','p3'])
+
+    def test_area_assignment_respects_user_and_evidence(self):
+        self.assertFalse(prepare_regions(self.area_plan([0, 2], stale=True), REQUEST)[1])
+        for text in ('西湖分两天游览', '第一天去西湖', '想跨日游览西湖'):
+            self.assertFalse(prepare_regions(self.area_plan([0, 2]), REQUEST.model_copy(update={'free_text_input':text}))[1])
+        plan = self.area_plan([0, 2])
+        plan.days[0].attractions[0].locked = True
+        self.assertFalse(prepare_regions(plan, REQUEST)[1])
+
+    def test_shortcut_cannot_split_a_group_or_exchange_one_split_for_another(self):
+        plan = self.area_plan([0, 1])
+        for i, place in enumerate(p for d in plan.days for p in d.attractions):
+            place.location.longitude = 120 + (i % 2) * .03
+        self.assertFalse(prepare_regions(plan, REQUEST)[1])
+
     def test_grouping_preserves_all_visits_and_reduces_spatial_backtracking(self):
         plan = regional_plan()
         before = plan.model_dump()

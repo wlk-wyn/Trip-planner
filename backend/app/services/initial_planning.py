@@ -41,7 +41,7 @@ def pace_guidance(request, available, limit):
     # Soft hints only. Never add fillers or drop a named visit to match a range.
     high = min(high, max(1, available // 150), limit if limit is not None else high)
     return {'pace': pace, 'suggested_daily_range': [min(low, high), high],
-            'guidance': '优先遵守用户具体要求。整日优先安排同片区一主一辅，轻松游也可搭配顺路的短停；大型场馆或远郊可单独一天。不要凑数、删必去或压缩三餐。除非指定单一主题，连续几天优先搭配不同体验，避免重复同类公园、寺庙或商圈。'}
+            'guidance': '优先遵守用户具体要求。整日优先安排同片区一主一辅，轻松游也可搭配顺路的短停；大型场馆或远郊可单独一天。不要凑数、删必去或压缩三餐。多日游未指定要分天游览时，同一景区只选一天，名称或地址带同一完整景区名也视为同区；候选不足先查询其他片区。除非指定单一主题，连续几天优先搭配不同体验，避免重复同类公园、寺庙或商圈。'}
 
 
 def planning_advice(request):
@@ -104,6 +104,21 @@ def _refine_order(day):
     return list(best) if _cost(best, day.hotel) + .05 < _cost(places, day.hotel) else places
 
 
+def _area_membership(places):
+    """Only fresh provider links can influence a cross-day swap."""
+    from .fact_evidence import fact_state
+    from .place_identity import parent_id
+    membership = {}
+    for p in places:
+        parent = parent_id(p.parent_poi_id, p.poi_id)
+        if not parent or not p.poi_id:
+            continue
+        state = fact_state(p, 'parent')
+        if state['source'] == 'amap' and state['status'] == 'recent_reference':
+            membership[p.poi_id] = parent
+    return membership
+
+
 def prepare_regions(plan, request):
     """Keep counts and all visits, swap nearby regions only when instructions permit.
 
@@ -115,9 +130,17 @@ def prepare_regions(plan, request):
     if (has_day_instructions(request) or not places or len(places) > MAX_PLACES
             or len(result.days) > 14 or any(not p.location for p in places)):
         return result, []
+    from .attraction_candidates import separate_visits_requested
+    if separate_visits_requested(request):
+        return result, []
+    areas = _area_membership(places)
+    booked = {booking.item_id for booking in result.ticket_bookings}
+    def day_areas(stops):
+        return {areas[p.poi_id] for p in stops if p.poi_id in areas}
+
     # A named meal, fixed visit or retained visit anchors its whole day.
     editable = [i for i, day in enumerate(result.days) if 0 < len(day.attractions) <= 6 and not day.meals
-                and not any(p.locked or p.has_time_constraint for p in day.attractions)
+                and not any(p.locked or p.has_time_constraint or p.item_id in booked for p in day.attractions)
                 and not day.visit_order and not day.planned_start_times]
     before = [[p.item_id for p in d.attractions] for d in result.days]
     for i in editable:
@@ -135,7 +158,7 @@ def prepare_regions(plan, request):
     evaluated = 0
     for _ in range(MAX_REGION_PASSES):
         best = None
-        best_gain = .5  # Ignore sub-500m screening noise.
+        best_score = (0, .5)  # Ignore sub-500m screening noise for ordinary swaps.
         swaps = ((i, j, ai, bi) for i, j in combinations(editable, 2)
                  for ai in range(len(result.days[i].attractions)) for bi in range(len(result.days[j].attractions)))
         for i, j, ai, bi in swaps:
@@ -153,8 +176,23 @@ def prepare_regions(plan, request):
             left[ai], right[bi] = right[bi], left[ai]
             left, right = _ordered(left, a.hotel), _ordered(right, b.hotel)
             gain = baseline - _cost(left, a.hotel) - _cost(right, b.hotel)
-            if gain > best_gain and gain > baseline * .05:
-                best, best_gain = (i, j, left, right), gain
+            # A group's day count changes only if it spans both sides of the swap.
+            split_before = day_areas(a.attractions) & day_areas(b.attractions)
+            split_after = day_areas(left) & day_areas(right)
+            if not split_after <= split_before:
+                continue
+            joined = split_before - split_after
+            if joined:
+                # Do not detour to merge distant branches of a large scenic area.
+                if gain < -0.05 or any(_km(x, y) > 5 for stops in (left, right)
+                        for x, y in combinations(stops, 2)
+                        if areas.get(x.poi_id) in joined and areas.get(x.poi_id) == areas.get(y.poi_id)):
+                    continue
+            elif gain <= baseline * .05:
+                continue
+            score = (len(joined), gain)
+            if score > best_score:
+                best, best_score = (i, j, left, right), score
         if best is None:
             break
         i, j, left, right = best

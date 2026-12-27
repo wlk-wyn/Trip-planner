@@ -93,9 +93,11 @@ def candidate_scope_context(messages, advice):
         after = {key(pair): pair for pair in advice['observed_parent_pairs']}
         changes = {'added_or_updated_pairs': [pair for identity, pair in after.items() if before.get(identity) != pair],
                    'removed_pairs': [{'poi_id': identity[0], 'parent_poi_id': identity[1]} for identity in before if identity not in after]}
+        if old.get('same_area_groups') != advice.get('same_area_groups'):
+            changes['same_area_groups'] = advice.get('same_area_groups', [])
         if old['guidance'] != advice['guidance']:
             changes['guidance'] = advice['guidance']
-        content = '候选范围提示增量更新：删除removed_pairs中的旧关系，应用added_or_updated_pairs中的新关系；其余沿用。' + json.dumps(changes, ensure_ascii=False, sort_keys=True)
+        content = '候选范围提示增量更新：删除removed_pairs中的旧关系，应用added_or_updated_pairs中的新关系，若提供same_area_groups则替换全部旧分组；其余沿用。' + json.dumps(changes, ensure_ascii=False, sort_keys=True)
     return HumanMessage(content=content, additional_kwargs={'application_context': 'candidate_scope_v1', 'scope_snapshot': deepcopy(advice)})
 
 AGENT_SYSTEM = """你是一个可自主使用工具的旅行规划智能体。根据用户目标决定搜索什么，观察工具结果，不足时改换关键词补查。
