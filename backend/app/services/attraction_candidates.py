@@ -103,6 +103,9 @@ def select_candidates(pois, request=None, keyword=''):
             cursor = by_id.get(parent_id(cursor.get('parent_poi_id'), cursor.get('poi_id')))
         parent_is_facility = parent and (FACILITY.search(parent.get('name') or '') or any(w in (parent.get('category') or '') for w in ('停车场', '公共厕所')))
         if parent and not cycle and not parent_is_facility and nearby_parent(poi, parent):
+            if request and request.travel_days > 1 and concrete_visit(poi):
+                kept.append(poi)
+                continue
             notes.append(f'{name}登记属于{parent["name"]}，本批默认保留主体景点；不代表已核实入内条件。')
             continue
         kept.append(poi)
@@ -133,6 +136,76 @@ def overlap_issues(plan, request=None):
     return [dict(code='nested_attraction', severity='info' if protected else 'warning', day_index=day.day_index,
                  message=f'{child.name}登记属于{parent.name}，两者分别安排在第{day.day_index+1}天和第{parent_day.day_index+1}天；请合并游览范围或确认需要单独再访，避免重复计算游览和门票。')
             for day, child, parent_day, parent, protected in _overlapping_places(plan, request)]
+
+
+def concrete_visit(poi):
+    name = poi.get('name') or ''
+    if not name or re.search(r'酒店|餐饮|住宅|停车场|交通设施|购物服务', poi.get('category') or '') or FACILITY.search(name) or re.search(r'停车|厕所|门票|售票|游客中心|服务点|出入口|[东西南北正]门$|码头售票', name):
+        return False
+    return bool(re.search(r'公园|植物园|湿地|博物馆|美术馆|纪念馆|展览馆|景区|景点|名胜|古迹|寺庙|园林|旅游景点',
+                          poi.get('category') or name))
+
+
+def refine_overlaps(plan, request, candidates):
+    # Narrow a broad first-draft stop to another verified POI within it.
+    from .initial_planning import has_day_instructions, _km
+    from .opening_hours import parse_place_hours
+    from .place_facts import apply_provider_facts
+    from .fact_evidence import fact_state
+    from ..models.schemas import Attraction, Location
+    if (len(plan.days) < 2 or request.reference_mode != 'flexible' or has_day_instructions(request)
+            or re.search(r'跨日|分两天|再访|重复去|重游|分开游', request.free_text_input or '')):
+        return []
+    visits = [p for day in plan.days for p in day.attractions]
+    occupied = {p.poi_id for p in visits} | {p.parent_poi_id for p in visits}
+    names = {normalized(p.name) for p in visits}
+    ignored = [c for c in request.reference_candidates if c.priority == 'ignored']
+    occupied.update(c.place.poi_id for c in ignored if c.place)
+    names.update(normalized(c.place.name if c.place else c.name) for c in ignored)
+    excluded = re.findall(r'(?:不去|避开|不要去|不想去|别去)([^，。！？、,\s]+)', request.free_text_input or '')
+    required = re.findall(r'(?:必去|一定要去|必须去)([^，。！？、,\s]+)', request.free_text_input or '')
+    notes = []
+    pairs = list(_overlapping_places(plan, request))
+    protected_ids = {p.poi_id for _, _, _, p, protected in pairs if protected}
+    for day, child, root_day, root, protected in pairs:
+        if (protected or root.parent_poi_id == child.poi_id or root.poi_id in protected_ids or root.locked or root.has_time_constraint
+                or any(term in root.name for term in required)
+                or root_day.visit_order or root_day.planned_start_times or root not in root_day.attractions
+                or explicit_choice({'name': root.name, 'poi_id': root.poi_id}, request)
+                or any(b.item_id == root.item_id for b in plan.ticket_bookings)):
+            continue
+        options = []
+        for poi in candidates:
+            identity = poi.get('poi_id')
+            name = poi.get('name') or ''
+            if (not identity or identity in occupied or normalized(name) in names
+                    or parent_id(poi.get('parent_poi_id'), identity) != root.poi_id
+                    or not concrete_visit(poi) or not poi.get('address')
+                    or not nearby_parent(poi, {'coordinates': [root.location.longitude, root.location.latitude]})):
+                continue
+            if any(term in name for term in excluded) or normalized(re.split(r'[-—－]', name)[-1]) in names:
+                continue
+            rule = parse_place_hours(poi, root_day.date)
+            if rule.closed or rule.outside_weekday:
+                continue
+            x, y = poi['coordinates']
+            stop = Attraction(item_id=root.item_id, poi_id=identity, name=name, address=poi['address'],
+                              location=Location(longitude=x, latitude=y), category=poi.get('category') or '景点',
+                              visit_duration=root.visit_duration, description=f'在{root.name}内选择具体游览点，避免重复安排。')
+            apply_provider_facts(stop, poi)
+            if fact_state(stop, 'parent')['status'] != 'recent_reference':
+                continue
+            options.append(stop)
+        if not options:
+            continue
+        anchor = root_day.hotel if root_day.hotel and root_day.hotel.location else root
+        replacement = min(options, key=lambda p: _km(p, anchor))
+        root_day.attractions[root_day.attractions.index(root)] = replacement
+        root_day.description = ' → '.join(p.name for p in root_day.attractions)
+        occupied.add(replacement.poi_id)
+        names.add(normalized(replacement.name))
+        notes.append(f'为避免与{child.name}重复，将{root.name}细化为{replacement.name}。')
+    return notes
 
 
 def validate_initial_candidates(plan, request):

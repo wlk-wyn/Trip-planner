@@ -20,7 +20,7 @@ from langgraph.prebuilt import ToolNode
 
 from ..models.schemas import TripPlan, TripRequest, PlanPatch
 from ..services.plan_patch import apply_patch
-from ..services.attraction_candidates import validate_initial_candidates, candidate_scope_advice
+from ..services.attraction_candidates import validate_initial_candidates, candidate_scope_advice, refine_overlaps
 from ..services.amap_rest import get_forecast, search_pois
 from .langgraph_planner import _parse_plan_json, get_langgraph_planner
 from .plan_evidence import (
@@ -508,6 +508,11 @@ class TravelAgent:
                 if not current_plan:
                     if not allow_hotels and any(day.hotel for day in plan.days):
                         raise ValueError('本次一日游没有明确住宿需求，请移除新推荐的酒店，保留景点与三餐；默认酒店档次不是住宿安排')
+                    if draft is None:
+                        scope_notes = refine_overlaps(plan, request, evidence['by_id']['attractions'].values())
+                        if scope_notes:
+                            preparation_notes.extend(scope_notes)
+                            plan.adjustment_notes.extend(scope_notes)
                     validate_initial_candidates(plan, request)
                     enforce_initial_windows(plan, request)
                     if draft is None:

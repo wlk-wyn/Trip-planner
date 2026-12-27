@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime, timezone, timedelta
 from unittest.mock import AsyncMock, patch
 
-from app.services.attraction_candidates import select_candidates, overlap_issues, validate_initial_candidates, candidate_scope_advice
+from app.services.attraction_candidates import refine_overlaps, select_candidates, overlap_issues, validate_initial_candidates, candidate_scope_advice
 from app.services.amap_rest import _parse_pois
 from app.services.place_facts import apply_provider_facts
 from app.services.fact_evidence import reconcile_manual_facts
@@ -28,6 +28,43 @@ def nested():
 
 
 class AttractionCandidateTests(unittest.TestCase):
+    def test_hangzhou_parent_is_narrowed_before_meals_and_routing(self):
+        request = REQUEST.model_copy(update={'travel_days': 2, 'free_text_input': '每天最多两个主体景点'})
+        root = dict(ROOT, poi_id='B023B13L9M', name='杭州西湖风景名胜区', coordinates=[120.13, 30.24])
+        other = dict(root, poi_id='B023B05MLT', parent_poi_id=root['poi_id'],
+                     name='杭州西湖风景名胜区-湖滨公园', coordinates=[120.16, 30.25])
+        self.assertEqual(select_candidates([root, other], request)[0], [root, other])
+        for name, identity in [('杭州植物园', 'B023B09LTB'), ('灵隐景区', 'B023B14CB8')]:
+            plan = nested()
+            child = plan.days[0].attractions.pop()
+            parent = plan.days[0].attractions[0]
+            for place, poi in [(parent, root), (child, dict(other, name=name, poi_id=identity))]:
+                place.name = poi['name']
+                place.poi_id = poi['poi_id']
+                place.location = Location(longitude=poi['coordinates'][0], latitude=poi['coordinates'][1])
+                apply_provider_facts(place, poi)
+            plan.days.append(plan.days[0].model_copy(update={'day_index':1, 'date':'2026-10-04', 'attractions':[child]}))
+            self.assertTrue(overlap_issues(plan, request))
+            self.assertTrue(refine_overlaps(plan, request, [other]))
+            self.assertEqual(plan.days[0].attractions[0].poi_id, other['poi_id'])
+            self.assertEqual(plan.days[0].attractions[0].item_id, parent.item_id)
+            self.assertEqual(plan.days[1].attractions, [child])
+            self.assertFalse(overlap_issues(plan, request))
+
+    def test_refinement_preserves_deliberate_visits_and_rejects_bad_options(self):
+        plan = nested()
+        child = plan.days[0].attractions.pop()
+        plan.days.append(plan.days[0].model_copy(update={'day_index':1, 'date':'2026-10-04', 'attractions':[child]}))
+        sibling = dict(CHILD, name='故宫博物院-御花园', poi_id='B000Z12345')
+        before = plan.model_dump()
+        for text in ('指定第一天参观', '想去养心殿', '故宫博物院分两天去', '想跨日游览', '必去故宫', '不去御花园'):
+            self.assertFalse(refine_overlaps(plan, REQUEST.model_copy(update={'free_text_input':text}), [sibling]))
+        for bad in [dict(name='公园停车场'), dict(observed_at=None), dict(open_hours='周六闭馆'),
+                    dict(coordinates=[101, 30]), dict(parent_poi_id=None), dict(poi_id=child.poi_id)]:
+            self.assertFalse(refine_overlaps(plan, REQUEST, [dict(sibling, **bad)]))
+        self.assertEqual(before, plan.model_dump())
+        self.assertTrue(overlap_issues(plan, REQUEST))
+
     def test_cross_query_scope_hint_uses_provider_pairs_without_removing_candidates(self):
         request=REQUEST.model_copy(update={'free_text_input':'每天最多两个主体景点'})
         rows=[copy.deepcopy(ROOT),copy.deepcopy(CHILD)];original=copy.deepcopy(rows)
