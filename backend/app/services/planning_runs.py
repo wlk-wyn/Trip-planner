@@ -513,7 +513,10 @@ async def _execute_observed(repo,owner,run_id,lease_token,row):
         from .model_errors import model_service_error
         status="conflict" if isinstance(exc,VersionConflict) else "failed"
         fallback="规划未能完成，请稍后重试，或减少旅行天数和参考内容。" if body["kind"]=="create" else "任务未完成，原行程保留。请稍后重试。"
+        from .amap_rest import AMapServiceError
         mapped=model_service_error(exc)
+        if isinstance(exc, AMapServiceError) and exc.code == 'network':
+            fallback = '高德地点查询连接失败，请检查网络或代理后重试。'
         error=str(exc) if isinstance(exc,(VersionConflict,ValueError)) else mapped[1] if mapped else fallback
         owned_update(repo,owner,run_id,lease_token,{'status':status,'stage':'未完成','error':error[:500],'updated_at':now(),'metrics':json.dumps(usage_snapshot())})
     finally:

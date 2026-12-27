@@ -187,7 +187,7 @@ def _shared_client() -> httpx.AsyncClient:
     global _client, _client_loop
     loop = asyncio.get_running_loop()
     if _client is None or _client.is_closed or _client_loop is not loop:
-        _client = httpx.AsyncClient(timeout=12, limits=httpx.Limits(max_keepalive_connections=10, max_connections=20))
+        _client = httpx.AsyncClient(timeout=12, trust_env=get_settings().amap_trust_env, limits=httpx.Limits(max_keepalive_connections=10, max_connections=20))
         _client_loop = loop
     return _client
 
@@ -264,6 +264,10 @@ async def _get_json(path: str, params: dict[str, Any]) -> dict[str, Any]:
             error = AMapServiceError("invalid_response", "高德服务返回格式异常")
         except AMapServiceError as exc:
             error = exc
+        if path == 'place/text' and error.code in {'network', 'timeout'}:
+            record_event('amap_poi_connection_failures')
+            if attempt >= 1:
+                raise error from None
         if not error.retryable or attempt + 1 == attempts:
             raise error from None
         await asyncio.sleep(1.0 * (2 ** attempt))

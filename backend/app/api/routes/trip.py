@@ -139,6 +139,9 @@ async def plan_trip(request: TripRequest):
         )
 
     except Exception as e:
+        from ..map_errors import map_http_error, AMapServiceError
+        if isinstance(e, AMapServiceError):
+            raise map_http_error(e) from None
         print(f"❌ 生成旅行计划失败: {str(e)}")
         import traceback
         traceback.print_exc()

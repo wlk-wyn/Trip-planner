@@ -30,7 +30,7 @@ from .planning_context import (
     AGENT_SYSTEM, REVISION_SYSTEM, candidate_scope_context, model_visible_messages, planning_context,
     revision_scope as revision_scope,
 )
-from .travel_tools import build_travel_tools, execute_tool_round
+from .travel_tools import build_travel_tools, execute_tool_round, check_attraction_connection
 from ..services.observability import call_model, tracing_callbacks
 from ..services.meal_windows import protected_meal_ids, repair_meal_windows, repair_final_meals
 from ..services.evening_planning import repair_evening, evening_issues, prepare_evening
@@ -477,7 +477,10 @@ class TravelAgent:
             return {"messages": [*context_updates, response]}
 
         async def tools_node(state: AgentState) -> dict:
-            return await execute_tool_round(tool_node, state, progress)
+            batch = await execute_tool_round(tool_node, state, progress)
+            if not is_revision and not _evidence(state["messages"], None)["names"]["attractions"]:
+                check_attraction_connection(batch["messages"])
+            return batch
 
         async def validate_node(state: AgentState) -> dict:
             if progress: await progress("检查地点与时间安排")

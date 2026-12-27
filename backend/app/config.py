@@ -34,6 +34,7 @@ class Settings(BaseSettings):
 
     # 高德地图API配置
     amap_api_key: str = ""
+    amap_trust_env: bool = True
     amap_route_qps: float = 1.0
     # Place search/detail share a separate, usually higher, per-account limit.
     amap_poi_qps: float = 3.0

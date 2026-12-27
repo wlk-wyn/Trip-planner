@@ -7,6 +7,7 @@
 复制并填写 [backend/.env.example](../backend/.env.example) 和 [frontend/.env.example](../frontend/.env.example) 对应的 `.env`。已有配置不要覆盖。
 
 - 后端：`AMAP_API_KEY`、`LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL_ID`；默认 `PLANNER_ENGINE=agent`。
+- 高德 REST 默认使用环境代理。若只有高德连接失败且已确认本机允许直连、直连正常，可在后端环境设置 `AMAP_TRUST_ENV=false` 后重启。该选项也会忽略 HTTPX 的环境证书配置，仍使用默认 TLS 校验。需要代理或自定义证书的环境保留默认值。模型和美团不受此选项影响。
 - 默认依赖支持 `agent` 和 `langgraph`。历史 HelloAgents 0.2.9 要求 `openai<2`，与当前 LangChain 所需的 OpenAI 2.x 冲突，已从默认安装中分离。历史代码仅在明确选择旧引擎时导入 SDK，需要单独准备兼容环境；不要在新版部署中强装或用 `--no-deps` 绕过冲突。
 - 前端：填写高德 JS API 相关配置；`VITE_API_BASE_URL` 支持同源接口，本地 Vite 代理到后端。
 - 可选美团：在 `backend/.env` 设置 `MEITUAN_TRAVEL_TOKEN`，重启后端。无需把 Token 放在前端，也无需全局安装 CLI。实现参照官方文档指定的 `@meituan-travel/travel-cli@1.0.16` 的查询协议，通过后端直连其固定 HTTPS 地址；供应商升级时需复核协议。

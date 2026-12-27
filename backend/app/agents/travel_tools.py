@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from langchain_core.tools import tool
 
 from ..models.schemas import TripRequest
+from ..services.amap_rest import AMapServiceError
 from ..services.attraction_candidates import select_candidates
 
 
@@ -20,6 +21,9 @@ def build_travel_tools(request: TripRequest, *, allow_hotels: bool, search_pois,
             from ..services.visitor_access import candidate_reference
             pois = [{**poi, 'admission_reference': candidate_reference(city, poi)} for poi in pois]
             return json.dumps({"kind": "attractions", "keyword": keyword, "pois": pois, "candidate_notes": candidate_notes}, ensure_ascii=False)
+        except AMapServiceError as exc:
+            return json.dumps({'kind': 'attractions', 'keyword': keyword, 'error': str(exc),
+                               'connection_failed': exc.code in {'network', 'timeout'}}, ensure_ascii=False)
         except RuntimeError as exc:
             return json.dumps({"kind": "attractions", "keyword": keyword, "error": str(exc)}, ensure_ascii=False)
 
@@ -65,6 +69,22 @@ def build_travel_tools(request: TripRequest, *, allow_hotels: bool, search_pois,
         return json.dumps({"source_id": source_id, "text": text[offset:offset+4000], "has_more":len(text)>offset+4000}, ensure_ascii=False)
 
     return [search_attractions, search_hotels, search_restaurants, check_weather, read_reference]
+
+
+def check_attraction_connection(messages):
+    """A transport outage cannot be fixed by changing the search terms."""
+    failures = 0
+    for message in messages:
+        try:
+            result = json.loads(message.content)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(result, dict) and result.get('kind') == 'attractions':
+            if not result.get('connection_failed'):
+                return
+            failures += 1
+    if failures:
+        raise AMapServiceError('network', '高德景点查询连接失败，请检查网络或代理后重试。', True)
 
 
 async def execute_tool_round(tool_node, state: dict, progress) -> dict:
