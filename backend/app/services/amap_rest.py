@@ -557,13 +557,19 @@ def _straight_meters(a, b) -> float:
     return math.hypot((a.longitude - b.longitude) * 111320 * math.cos(lat), (a.latitude - b.latitude) * 110570)
 
 
+def short_transit_walk(origin, destination, mode):
+    return (mode == 'transit'
+            and (origin.longitude, origin.latitude) != (destination.longitude, destination.latitude)
+            and _straight_meters(origin, destination) <= SHORT_WALK_METERS)
+
+
 async def get_route(origin, destination, city: str, mode: str, *, destination_city: str | None = None) -> dict:
     """Query driving/walking/transit durations; never substitute straight-line distance."""
     start = f"{origin.longitude},{origin.latitude}"
     end = f"{destination.longitude},{destination.latitude}"
     if start == end:
         return {"duration_minutes": 0, "duration_seconds": 0, "distance_meters": 0}
-    if mode == "transit" and _straight_meters(origin, destination) <= SHORT_WALK_METERS:
+    if short_transit_walk(origin, destination, mode):
         # Amap returns zero transit plans for walkable hops; skip that paced request and walk.
         walking = await get_route(origin, destination, city, "walking")
         return {**walking, "mode": "walking", "note": "距离较近，按步行安排"}

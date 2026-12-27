@@ -13,7 +13,7 @@ from pathlib import Path
 from collections import OrderedDict
 from datetime import datetime, timezone
 from ..models.schemas import DaySchedule, ScheduleItem, RouteSegment
-from .amap_rest import get_route, AMapServiceError
+from .amap_rest import get_route, AMapServiceError, short_transit_walk
 from .opening_hours import parse_place_hours
 from .venue_routing import endpoint_for, GateUnavailable
 
@@ -292,7 +292,11 @@ async def route_segment(first, second, city, mode, semaphore, provider, *, gate_
         a,b=origin.location,destination.location
         if mode=='driving' and any(p.basis=='reviewed_gate' for p in points):
             return RouteSegment(**base,status='unverified',note='此段涉及步行参观门址；自驾须先明确停车或落客点及最后步行，尚未把这段步行计作0分钟')
-        key = ("v2", city, mode, a.longitude, a.latitude, b.longitude, b.latitude)
+        # Share only identical walking requests. The transit-specific explanation
+        # belongs to this segment, never to the cached provider result.
+        nearby = provider is get_route and short_transit_walk(a, b, mode)
+        query_mode = 'walking' if nearby else mode
+        key = ("v2", city, query_mode, a.longitude, a.latitude, b.longitude, b.latitude)
         cached = _route_cache.get(key) if provider is get_route else None
         hit = _cached_route(cached[1:]) if cached and time.monotonic() - cached[0] < CACHE_TTL else None
         if hit:
@@ -302,11 +306,13 @@ async def route_segment(first, second, city, mode, semaphore, provider, *, gate_
         else:
             if provider is get_route:
                 _route_cache.pop(key, None)
-                result,checked_at=await _query_shared(key,a,b,city,mode,semaphore,provider)
+                result,checked_at=await _query_shared(key,a,b,city,query_mode,semaphore,provider)
             else:
                 async with semaphore:
                     result=await provider(a,b,city,mode)
                 checked_at=datetime.now(timezone.utc).isoformat()
+        if nearby:
+            result = {**result, 'mode': 'walking', 'note': '距离较近，按步行安排'}
         values = {**base, **_validated_route(result), "status": "verified", "checked_at": checked_at}
         return RouteSegment(**values)
     except GateUnavailable as exc:

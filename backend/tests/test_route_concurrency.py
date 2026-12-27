@@ -35,6 +35,29 @@ class RouteConcurrencyTests(unittest.IsolatedAsyncioTestCase):
             while not routes._inflight or next(iter(routes._inflight.values())).waiters < count:
                 await asyncio.sleep(0)
 
+    async def test_near_transit_shares_walk_without_leaking_note(self):
+        provider = AsyncMock(return_value=RESULT)
+        with patch.object(routes, 'get_route', provider):
+            transit, walk = await asyncio.gather(self.segment(provider, 'transit'), self.segment(provider))
+            again = await self.segment(provider, 'transit')
+            provider.assert_awaited_once()
+            self.assertEqual(provider.await_args.args[-1], 'walking')
+            self.assertEqual(transit.mode, 'walking')
+            self.assertEqual(transit.checked_at, walk.checked_at)
+            self.assertEqual(again.note, '距离较近，按步行安排')
+            self.assertFalse(walk.note)
+            await self.segment(provider, 'driving')
+            self.assertEqual(provider.await_count, 2)
+
+    async def test_far_transit_does_not_reuse_walk(self):
+        self.second['place'].location.longitude += .1
+        provider = AsyncMock(return_value=RESULT)
+        with patch.object(routes, 'get_route', provider):
+            await self.segment(provider)
+            transit = await self.segment(provider, 'transit')
+            self.assertEqual(transit.mode, 'transit')
+            self.assertEqual(provider.await_count, 2)
+
     async def test_cancel_creator_does_not_cancel_other_waiter(self):
         ready, release = asyncio.Event(), asyncio.Event()
         async def request(*_):
