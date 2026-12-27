@@ -33,7 +33,10 @@ class AttractionCandidateTests(unittest.TestCase):
         rows=[copy.deepcopy(ROOT),copy.deepcopy(CHILD)];original=copy.deepcopy(rows)
         advice=candidate_scope_advice(rows,request)
         self.assertEqual(advice['observed_parent_pairs'],[{'poi_id':CHILD['poi_id'],'parent_poi_id':ROOT['poi_id'],'explicitly_requested':False}])
-        self.assertIn('不必凑满',advice['guidance']);self.assertEqual(rows,original)
+        self.assertIn('不必凑满', advice['guidance'])
+        self.assertIn('不同天重复安排', advice['guidance'])
+        self.assertIn('用户指定的跨日安排应保留', advice['guidance'])
+        self.assertEqual(rows, original)
 
     def test_scope_hint_keeps_explicit_and_strict_reference_exceptions(self):
         for request in (REQUEST.model_copy(update={'free_text_input':'每天最多两个主体景点，必须去养心殿'}),

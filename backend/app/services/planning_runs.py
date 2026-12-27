@@ -374,40 +374,75 @@ async def _execute_observed(repo,owner,run_id,lease_token,row):
                             await save_preview(now())
                     break
 
+        def apply_schedule(row, schedule):
+            row.update(phase='scheduled', status=schedule.status,
+                       stops=[item.name for item in schedule.items],
+                       kinds=[item.kind for item in schedule.items],
+                       stay_minutes=[item.duration_minutes for item in schedule.items],
+                       start_times=[item.start_time for item in schedule.items],
+                       travel_minutes=[s.duration_minutes if s.status == 'verified' else None for s in schedule.segments],
+                       modes=[s.mode if s.status == 'verified' else None for s in schedule.segments])
+
         def preview_schedule(plan):
+            # Replace the draft after repairs, including any updated stop order.
             nonlocal first_day, preview_dirty
             for i, day in enumerate(plan.days):
-                schedule = day.schedule
-                if not schedule or not schedule.items:
+                if not day.schedule or not day.schedule.items:
                     continue
-                stops = [item.name for item in schedule.items]
                 if i == 0:
-                    minutes = [seg.duration_minutes if seg.status == 'verified' else None
-                               for seg in schedule.segments]
-                    first_day = {'date': day.date, 'stops': stops, 'phase': 'scheduled',
-                                 'ready_at': first_day['ready_at'] if first_day else now(),
-                                 'travel_minutes': minutes}
+                    first_day = {'date': day.date, 'ready_at': first_day['ready_at'] if first_day else now()}
+                    apply_schedule(first_day, day.schedule)
                 else:
-                    outlines[i] = {'date': day.date, 'number': i + 1, 'stops': stops}
+                    outlines[i] = {'date': day.date, 'number': i + 1}
+                    apply_schedule(outlines[i], day.schedule)
             if first_day:
                 first_day['later_days'] = [outlines[i] for i in sorted(outlines)]
                 preview_dirty = True
 
-        progress.preview_schedule = preview_schedule
-
-        async def publish_first_day(day, stops):
-            if day.date != body['request']['start_date'] or not stops or (first_day and first_day['phase'] == 'routing'):
-                return
+        async def publish_routes(plan, day_stops, ready):
+            # Only the first complete draft belongs here. Later validators can
+            # receive speculative subsets during meal and schedule repairs.
+            nonlocal first_day, preview_dirty
             from .schedule_validator import display_name
-            await publish_stops(day.date, [display_name(stop) for stop in stops], 'routing')
+            request = body['request']
+            if first_day and first_day['phase'] != 'outline':
+                return
+            start = datetime.fromisoformat(request['start_date'])
+            if (len(plan.days) != request['travel_days'] or not all(day_stops)
+                    or any(day.date != (start + timedelta(days=i)).date().isoformat()
+                           for i, day in enumerate(plan.days))):
+                return
+            rows = []
+            for i, (day, stops) in enumerate(zip(plan.days, day_stops)):
+                rows.append(dict(date=day.date, number=i+1, phase='routing',
+                                 stops=[display_name(stop) for stop in stops],
+                                 kinds=[stop['kind'] for stop in stops],
+                                 stay_minutes=[stop['duration'] for stop in stops],
+                                 travel_minutes=[None] * (len(stops)-1), modes=[None] * (len(stops)-1)))
+            stamp = now()
+            for index, schedule in ready.items():
+                apply_schedule(rows[index], schedule)
+            rows[0]['ready_at'] = first_day['ready_at'] if first_day else stamp
+            first_day = rows[0]
+            outlines.clear()
+            outlines.update(enumerate(rows[1:], 1))
+            await save_preview(stamp)
 
-            def note_segment(index, segment):
+            def note_segment(day_index, index, segment, schedule):
                 nonlocal preview_dirty
-                if segment.status == 'verified' and segment.duration_minutes is not None:
-                    first_day['travel_minutes'][index] = segment.duration_minutes
-                    preview_dirty = True
+                row = rows[day_index]
+                if schedule is not None:
+                    apply_schedule(row, schedule)
+                elif segment.status == 'verified' and segment.duration_minutes is not None:
+                    row['travel_minutes'][index] = segment.duration_minutes
+                    row['modes'][index] = segment.mode
+                else:
+                    return
+                preview_dirty = True
             return note_segment
-        progress.publish_first_day = publish_first_day
+
+        progress.preview_schedule = preview_schedule
+        progress.publish_routes = publish_routes
         progress.publish_outline = publish_outline
 
     publisher = asyncio.create_task(publish_metrics(), name='planning-metrics-publisher')

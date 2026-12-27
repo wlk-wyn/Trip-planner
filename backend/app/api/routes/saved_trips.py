@@ -428,11 +428,17 @@ async def chat(trip_id: str, request: SavedChat, owner=Depends(owner_token), rep
 
 
 @router.post("/{trip_id}/validate")
-async def revalidate(trip_id: str, request: ValidateTrip, owner=Depends(owner_token), repo=Depends(repository)):
+async def revalidate(trip_id: str, request: ValidateTrip, owner=Depends(owner_token), repo=Depends(repository),
+                     day_date: str | None = None):
     current = await run_in_threadpool(invoke, lambda: repo.read(owner, trip_id))
     if current["version"] != request.base_version:
         raise HTTPException(409, "行程已更新，请重新打开后再校验")
-    plan = await validate_schedule(TripPlan(**current["plan"]), TripRequest(**current["request"]))
+    plan = TripPlan(**current['plan'])
+    selected = plan.days if day_date is None else [day for day in plan.days if day.date == day_date]
+    if not selected:
+        raise HTTPException(404, '未找到指定日期，请重新打开行程')
+    await validate_schedule(plan.model_copy(update={'days': selected}), TripRequest(**current['request']))
+    plan.budget = None
     return await run_in_threadpool(invoke, lambda: repo.commit(owner, trip_id, request.base_version, plan.model_dump(), "validation"))
 
 

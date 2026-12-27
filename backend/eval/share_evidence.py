@@ -10,10 +10,10 @@ from .observation_context import file_digest, utc_stamp
 
 PUBLIC_CASES = Path(__file__).with_name('demo_cases.json')
 PUBLIC_SUITES = {'demo': PUBLIC_CASES, 'latency': Path(__file__).with_name('latency_cases.json')}
-NUMBERS = ('seconds', 'first_progress_seconds', 'first_preview_seconds', 'model_calls', 'prompt_tokens', 'completion_tokens',
+NUMBERS = ('seconds', 'first_progress_seconds', 'first_preview_seconds', 'first_schedule_seconds', 'model_calls', 'prompt_tokens', 'completion_tokens',
            'model_seconds', 'rule_errors', 'rule_warnings', 'nested_attraction_groups')
 FLAGS = ('schedule_passed', 'reference_checks_passed', 'official_hours_verified', 'booking_availability_verified')
-COUNTS = set(NUMBERS) - {'seconds', 'first_progress_seconds', 'first_preview_seconds', 'model_seconds'}
+COUNTS = set(NUMBERS) - {'seconds', 'first_progress_seconds', 'first_preview_seconds', 'first_schedule_seconds', 'model_seconds'}
 EVENTS = {f'amap_{kind}_{metric}' for kind in ('metadata', 'poi', 'route')
           for metric in ('http_attempts', 'http_seconds', 'permit_wait_seconds')}
 EVENTS |= {'route_memory_hits', 'route_disk_hits', 'route_shared_joins', 'amap_metadata_shared_joins'}

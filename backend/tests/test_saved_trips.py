@@ -155,6 +155,30 @@ class SavedTripApiTests(unittest.IsolatedAsyncioTestCase):
         await self.client.aclose()
         self.tmp.cleanup()
 
+    async def test_revalidate_one_date_and_keep_whole_trip_endpoint(self):
+        from test_initial_planning import regional_plan
+        plan = regional_plan()
+        trip = self.repo.create(OWNER, REQUEST.model_dump(), plan.model_dump())
+        url = '/api/trips/' + trip['id'] + '/validate'
+        from app.services.schedule_validator import validate_schedule
+        seen = []
+        async def validate(partial, request):
+            seen.append([d.date for d in partial.days])
+            return await validate_schedule(partial, request, AsyncMock(return_value={
+                'duration_minutes': 9, 'distance_meters': 450}))
+        with patch.object(saved_trips, 'validate_schedule', side_effect=validate):
+            data = {'base_version': 1}
+            missing = await self.client.post(url + '?day_date=invalid', json=data)
+            self.assertEqual(missing.status_code, 404)
+            result = await self.client.post(url + '?day_date=' + plan.days[1].date, json=data)
+            self.assertEqual(result.status_code, 200, result.text)
+            days = result.json()['plan']['days']
+            self.assertEqual(days[0], plan.days[0].model_dump(mode='json'))
+            self.assertEqual(days[1]['schedule']['segments'][0]['duration_minutes'], 9)
+            self.assertEqual((await self.client.post(url, json=data)).status_code, 409)
+            self.assertEqual((await self.client.post(url, json={'base_version': 2})).status_code, 200)
+            self.assertEqual(seen, [[plan.days[1].date], [d.date for d in plan.days]])
+
     async def test_closure_preview_save_and_restore_preserve_order_and_version_safety(self):
         from app.models.schemas import Meal, Location
         from app.services.conflict_fix import propose_fixes

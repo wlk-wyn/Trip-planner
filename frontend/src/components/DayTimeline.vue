@@ -10,7 +10,7 @@
     <p v-if="availabilityIssue" class="time-explanation">{{ availabilityIssue }}</p>
     <template v-if="day.schedule">
       <details v-if="day.schedule.conflicts.length" class="conflict-details"><summary>{{ day.schedule.conflicts.length }} 项时间冲突 · 查看原因</summary><ul class="conflicts"><li v-for="text in day.schedule.conflicts" :key="text">{{ text }}</li></ul></details>
-      <p v-if="missingSegments.length" class="time-explanation">{{ missingSegments.length }} 段交通耗时未获取，相关到达时间暂时无法计算。 <button type="button" class="schedule-action" :disabled="actionsDisabled" @click="emit('recheck')">重新校验时间</button></p>
+      <p v-if="missingSegments.length" class="time-explanation">{{ missingSegments.length }} 段交通耗时未获取，相关到达时间暂时无法计算。 <button type="button" class="schedule-action" :disabled="actionsDisabled" @click="emit('recheck')">重查当天交通</button></p>
       <button v-if="availabilityIssue || day.schedule.conflicts.length" type="button" class="schedule-action" :disabled="actionsDisabled" @click="emit('fix')">查看调整方案 →</button>
       <ol class="timeline"><li v-for="({ item, segment, photo, admission }, i) in stops" :key="item.id" :data-stop-kind="item.kind">
         <p v-if="(waitingBefore(day, i) ?? 0) >= 15" class="stop-wait">下一项安排前预留 {{ waitingBefore(day, i) }} 分钟</p>
@@ -53,7 +53,7 @@
       <p v-if="!day.schedule.items.length" class="schedule-empty">当天暂无地点安排，可通过旅行助手补充。</p>
       <details class="schedule-basis"><summary>时间依据与注意事项</summary><p v-if="day.schedule.solver_note">{{ day.schedule.solver_note }}</p><p>已知耗时下限 {{ day.schedule.minimum_minutes }} 分钟 / 可用 {{ day.schedule.available_minutes }} 分钟</p><p v-for="text in day.schedule.warnings" :key="text">{{ text }}</p><p v-for="(segment, i) in day.schedule.segments.filter(s => s.checked_at)" :key="i">{{ segment.from_name }} → {{ segment.to_name }} · 查询于 {{ new Date(segment.checked_at!).toLocaleString() }}</p></details>
     </template>
-    <p v-else class="schedule-empty">以下为建议顺序，时间表待校验。 <button type="button" class="schedule-action" :disabled="actionsDisabled" @click="emit('recheck')">重新校验时间</button></p>
+    <p v-else class="schedule-empty">以下为建议顺序，时间表待校验。 <button type="button" class="schedule-action" :disabled="actionsDisabled" @click="emit('recheck')">校验当天时间</button></p>
   </section>
 </template>
 <script setup lang="ts">

@@ -165,7 +165,7 @@
                 <div><strong>参观前先确认</strong><span>{{ dayPreparation(day).map(item => item.name).join('、') }} · 预约与入内条件尚需确认</span></div>
                 <button type="button" :disabled="prepLoading" @click="openPrep">{{ prepLoading ? '读取中…' : '查看要求与清单 ↗' }}</button>
               </aside>
-              <DayTimeline :quotes="quoteLabels[day.date]" :availability-issue="dayVenueIssue(day)" :admissions="admissionStatuses[day.date]" :day="day" :editing="editMode" :selected-id="selectedStop" :ticket-enabled="!!savedId && !busy && !diyMode" :actions-disabled="busy || editMode || diyMode" :load-photo="loadTimelinePhoto" @select="focusStop" @tickets="id => openTickets(day, id)" @fix="openFixes(index)" @recheck="recheckSchedule" />
+              <DayTimeline :quotes="quoteLabels[day.date]" :availability-issue="dayVenueIssue(day)" :admissions="admissionStatuses[day.date]" :day="day" :editing="editMode" :selected-id="selectedStop" :ticket-enabled="!!savedId && !busy && !diyMode" :actions-disabled="busy || editMode || diyMode" :load-photo="loadTimelinePhoto" @select="focusStop" @tickets="id => openTickets(day, id)" @fix="openFixes(index)" @recheck="recheckSchedule(day.date)" />
               <div v-if="!day.schedule" class="day-flow" aria-label="当天游览和用餐顺序">
                 <div v-for="(stop, stopIndex) in dayFlow(day)" :key="`${stopIndex}-${stop.label}`" class="day-flow-stop" :class="`day-flow-${stop.type}`" :title="stop.label">
                   <span class="day-flow-kicker">{{ stop.kicker }}</span>
@@ -806,10 +806,21 @@ function costLabel(place: any, field: string, visitDate?: string) {
   if (place[field] === 0) return `免费 · ${source}`
   return `${source} ¥${place[field]}${place.cost_status === 'confirmed' ? '' : ' · 未核实'}`
 }
-async function recheckSchedule() {
+async function recheckSchedule(date?: string) {
   if (saving.value || chatLoading.value || editMode.value || diyMode.value) return
   saving.value = true
-  try { await ensureSaved(); applySaved(await validateTrip(savedId.value, savedVersion.value)); await loadVersions(); message.success('时间校验完成，结果已保存') }
+  try {
+    await ensureSaved()
+    const updated = await validateTrip(savedId.value, savedVersion.value, date)
+    applySaved(updated)
+    await loadVersions()
+    const checked = updated.plan.days.filter(day => !date || day.date === date)
+    if (checked.some(day => !day.schedule || day.schedule.segments.some(s => s.status !== 'verified' || s.duration_minutes == null))) {
+      message.warning('已保存本次结果，仍有交通耗时待核实')
+    } else if (checked.some(day => day.schedule?.conflicts.length)) {
+      message.warning('校验已完成，仍有时间冲突，请查看当天路线')
+    } else message.success(date ? '当天时间已校验并保存' : '时间校验完成，结果已保存')
+  }
   catch (e: any) { message.error(e.message) } finally { saving.value = false }
 }
 const suggestionsExpanded = ref(false)

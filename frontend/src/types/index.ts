@@ -375,6 +375,18 @@ export interface RunMetrics {
   }
 }
 
+export interface PreviewDay {
+  date: string
+  stops: string[]
+  phase?: 'outline' | 'routing' | 'scheduled'
+  status?: 'feasible' | 'conflict' | 'unverified'
+  kinds?: ('attraction' | 'meal' | 'hotel')[]
+  start_times?: (string | null)[]
+  stay_minutes?: number[]
+  travel_minutes?: (number | null)[]
+  modes?: (string | null)[]
+}
+
 export interface PlanningRun {
   id: string
   trip_id: string
@@ -383,7 +395,7 @@ export interface PlanningRun {
   stage: string
   queries: number
   elapsed_seconds: number
-  route_preview?: { date: string; stops: string[]; ready_at: string; later_days?: { date: string; number: number; stops: string[] }[]; travel_minutes?: (number | null)[] } | null
+  route_preview?: (PreviewDay & { ready_at: string; later_days?: (PreviewDay & { number: number })[] }) | null
   metrics?: RunMetrics | null
   error: string
   created_at: string

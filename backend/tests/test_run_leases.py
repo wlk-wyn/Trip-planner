@@ -119,6 +119,77 @@ class LeaseTests(IsolatedAsyncioTestCase):
         self.assertEqual(preview['date'], REQUEST.start_date)
         self.assertEqual([day['number'] for day in preview['later_days']], [2, 3])
 
+    async def test_later_day_schedule_streams_while_first_is_pending(self):
+        from app.services.schedule_validator import validate_schedule
+        from test_initial_planning import regional_plan
+        run_id = str(uuid4())
+        body = dict(REQUEST.model_dump(), travel_days=2, end_date='2026-10-04')
+        with patch.object(jobs, 'launch'):
+            jobs.start_create_run(self.repo, OWNER, body, run_id)
+        release = asyncio.Event()
+
+        async def provider(a, *_):
+            if a.longitude == 120:
+                await release.wait()
+            return {'duration_minutes': 13, 'distance_meters': 850, 'mode': 'walking'}
+
+        async def generate(request, _, progress):
+            plan = regional_plan()
+            await validate_schedule(plan, request, provider=provider, progress=progress)
+            return plan
+
+        with patch.object(jobs, '_generate', new=generate):
+            task = asyncio.create_task(jobs.execute(self.repo, OWNER, run_id))
+            try:
+                async with asyncio.timeout(5):
+                    while True:
+                        run = jobs.read_run(self.repo, OWNER, run_id)
+                        preview = run['route_preview']
+                        if preview and preview['later_days'][0]['phase'] == 'scheduled':
+                            break
+                        await asyncio.sleep(.01)
+                self.assertEqual(run['status'], 'running')
+                self.assertIsNone(run['result'])
+                self.assertEqual(preview['travel_minutes'], [None])
+                self.assertNotIn('start_times', preview)
+                other = preview['later_days'][0]
+                self.assertEqual(other['number'], 2)
+                self.assertEqual(other['travel_minutes'], [13])
+                self.assertEqual(other['modes'], ['walking'])
+                self.assertEqual(other['start_times'], ['09:00', '11:28'])
+            finally:
+                release.set()
+                await task
+        final = jobs.read_run(self.repo, OWNER, run_id)
+        self.assertEqual(final['status'], 'succeeded')
+        self.assertEqual(final['route_preview']['later_days'][0]['travel_minutes'], [13])
+
+    async def test_single_stop_streams_immediately_and_partial_repairs_are_private(self):
+        from app.services.schedule_validator import validate_schedule
+        from test_initial_planning import regional_plan
+        run_id = str(uuid4())
+        body = dict(REQUEST.model_dump(), travel_days=2, end_date='2026-10-04')
+        with patch.object(jobs, 'launch'):
+            jobs.start_create_run(self.repo, OWNER, body, run_id)
+        previews = []
+        async def generate(request, _, progress):
+            plan = regional_plan()
+            for day in plan.days:
+                day.attractions = day.attractions[:1]
+            await validate_schedule(plan, request, progress=progress)
+            previews.append(jobs.read_run(self.repo, OWNER, run_id)['route_preview'])
+            partial = plan.model_copy(deep=True)
+            partial.days = partial.days[1:]
+            partial.days[0].attractions[0].name = '未采用的候选'
+            await validate_schedule(partial, request, progress=progress)
+            previews.append(jobs.read_run(self.repo, OWNER, run_id)['route_preview'])
+            return plan
+        with patch.object(jobs, '_generate', new=generate):
+            await jobs.execute(self.repo, OWNER, run_id)
+        self.assertEqual(previews[0]['start_times'], ['09:00'])
+        self.assertEqual(previews[0]['later_days'][0]['start_times'], ['09:00'])
+        self.assertEqual(previews[0], previews[1])
+
     async def test_first_day_is_readable_before_routes_finish(self):
         from app.services.schedule_validator import validate_schedule
         run_id = self.queue()

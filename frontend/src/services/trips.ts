@@ -49,7 +49,8 @@ export function selectSavedTrip(trip: SavedTrip) {
   localStorage.setItem('activeTripId', trip.id)
 }
 
-export const validateTrip = (id: string, version: number) => request<SavedTrip>("POST", `/${id}/validate`, { base_version: version })
+export const validateTrip = (id: string, version: number, date?: string) =>
+  request<SavedTrip>('POST', `/${id}/validate${date ? '?day_date=' + encodeURIComponent(date) : ''}`, { base_version: version })
 
 // value: chat message, one date, or several dates (optimized in one run and saved as one version)
 export const startRun = (id: string, version: number, kind: 'chat' | 'optimize', value: string | string[], requestId: string) => request<PlanningRun>('POST', `/${id}/runs`, { base_version: version, kind, request_id: requestId, ...(kind === 'chat' ? { message: value, preview_changes: true } : Array.isArray(value) ? { dates: value } : { date: value }) })

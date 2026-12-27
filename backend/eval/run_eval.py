@@ -203,6 +203,7 @@ async def run_one(case, repeat, timeout, repo, owner):
     run_id = str(uuid4())
     began, first_progress, stages = time.monotonic(), None, []
     first_preview = None
+    scheduled_previews = {}
     with usage_scope() as usage:
         jobs.start_create_run(repo, owner, request.model_dump(), run_id)
         event = jobs.subscribe(run_id)
@@ -211,8 +212,14 @@ async def run_one(case, repeat, timeout, repo, owner):
             async with asyncio.timeout(timeout):
                 while True:
                     run = await asyncio.to_thread(jobs.read_run, repo, owner, run_id)
-                    if first_preview is None and run["status"] == "running" and run.get("route_preview"):
-                        first_preview = round(time.monotonic() - began, 2)
+                    if run["status"] == "running" and run.get("route_preview"):
+                        observed = round(time.monotonic() - began, 2)
+                        if first_preview is None:
+                            first_preview = observed
+                        preview = run['route_preview']
+                        for day in [preview, *preview.get('later_days', [])]:
+                            if day.get('phase') == 'scheduled':
+                                scheduled_previews.setdefault(day['date'], observed)
                     if not stages or run["stage"] != stages[-1]["stage"]:
                         elapsed = round(time.monotonic()-began, 2)
                         stages.append({"stage": run["stage"], "seconds": elapsed})
@@ -244,6 +251,8 @@ async def run_one(case, repeat, timeout, repo, owner):
             await asyncio.gather(task, return_exceptions=True)
         measured = usage_snapshot()['model']
         row.update(id=case["id"], repeat=repeat, seconds=round(time.monotonic()-began, 2), first_progress_seconds=first_progress, first_preview_seconds=first_preview,
+                   first_schedule_seconds=min(scheduled_previews.values(), default=None),
+                   scheduled_preview_seconds=scheduled_previews,
                    run_metrics=jobs.read_run(repo, owner, run_id).get('metrics'),
                    case_request=request.model_dump(), case_expect=case.get("expect", {}), timeout_seconds=timeout, cache_policy="reuse_existing_cache; cold/warm not classified",
                    stages=stages, model_calls=usage["calls"], prompt_tokens=measured['input_tokens'], completion_tokens=measured['output_tokens'],

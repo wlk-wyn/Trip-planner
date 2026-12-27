@@ -23,8 +23,9 @@ class ScorecardTests(unittest.TestCase):
 
     def test_preview_is_distinct_from_progress_and_missing_is_unknown(self):
         row = sample(8)
-        row['measurements'].update(first_progress_seconds=0.6, first_preview_seconds=3.25)
+        row['measurements'].update(first_progress_seconds=0.6, first_preview_seconds=3.25, first_schedule_seconds=5.8)
         result = summarize([row, sample(7)])
+        self.assertEqual(result['首份时间表中位秒'], 5.8)
         self.assertEqual(result['首份路线预览中位秒'], 3.25)
         self.assertEqual(result['首次进度中位秒'], 0.6)
         self.assertEqual(summarize([sample(7)])['首份路线预览中位秒'], '—')

@@ -44,7 +44,7 @@ def candidate_scope_advice(pois, request, *, now=None):
     if not pairs:
         return None
     return {'observed_parent_pairs': pairs[:20],
-            'guidance': '这些是已查询到的地图登记关系，不代表入内或预约保证。同一天未点名的父子地点不要算作两个独立主体；明确点名、必去或跨日安排应保留。最多N个是上限，不必凑满，可少选主体并放慢游览；不能为减少地点而丢弃必去要求。'}
+            'guidance': '这些是已查询到的地图登记关系，不代表入内或预约保证。不要把未点名的景区整体和下属地点当作两个独立主体，也不要拆到不同天重复安排。多日游优先用已查到的不同具体游览点替代笼统景区名。明确点名、必去或用户指定的跨日安排应保留。最多N个是上限，不必凑满，可少选主体并放慢游览；不能为减少地点而丢弃必去要求。'}
 
 
 def explicit_choice(poi, request=None, keyword=''):

@@ -17,15 +17,8 @@
     <div class="travel-workspace">
     <section class="form-card" aria-label="规划旅行"><div class="planner-body">
       <section v-if="loading && observedRun?.route_preview && observedRun.status === 'running'" ref="firstRouteCard" class="first-route" aria-label="每日路线初稿">
-        <header><strong>第 1 天 · {{ observedRun.route_preview.date }}</strong><span>规划中</span></header>
-        <ol><li v-for="(stop, i) in observedRun.route_preview.stops" :key="i"><small v-if="i"><template v-if="observedRun.route_preview.travel_minutes?.[i - 1] != null">{{ observedRun.route_preview.travel_minutes[i - 1] }} 分钟 </template>→ </small>{{ stop }}</li></ol>
-        <div v-if="observedRun.route_preview.later_days?.length" class="later-routes" aria-live="polite">
-          <div v-for="day in observedRun.route_preview.later_days" :key="day.date">
-            <strong>第 {{ day.number }} 天 · {{ day.date }}</strong>
-            <ol><li v-for="(stop, i) in day.stops" :key="i"><small v-if="i">→ </small>{{ stop }}</li></ol>
-          </div>
-        </div>
-        <small>路线初稿 · 地点、顺序与时间可能调整，以保存后的行程为准。</small>
+        <RoutePreview :key="observedRun.id" :preview="observedRun.route_preview" :elapsed="elapsedSeconds" :stage="planningStage"
+                      :cancelling="cancellingPlan" @cancel="cancelPlanning" />
       </section>
       <div v-if="intakeHistory.length" class="intake-thread" aria-live="polite">
         <div v-for="(turn, index) in intakeHistory" :key="index" :class="['intake-bubble', turn.role]">
@@ -190,7 +183,7 @@
           </a-space>
         </div>
       </a-modal>
-      <div v-if="loading" class="loading-container" role="status" aria-live="polite">
+      <div v-if="loading && !(observedRun?.route_preview && observedRun.status === 'running')" class="loading-container" role="status" aria-live="polite">
         <a-spin size="large" />
         <p class="loading-status">{{ planningStage }} · 已等待 {{ elapsedSeconds }} 秒</p>
         <p class="loading-hint">正在查询真实地点并安排路线，完成后自动保存为独立旅行。刷新或稍后回到此页会继续显示进度。</p>
@@ -217,6 +210,7 @@ import { useTripIntake } from '@/composables/useTripIntake'
 import { usePlanningRun } from '@/composables/usePlanningRun'
 import ReferenceCards from '@/components/ReferenceCards.vue'
 import TripLibrary from '@/components/TripLibrary.vue'
+import RoutePreview from '@/components/RoutePreview.vue'
 import RunSummary from '@/components/RunSummary.vue'
 import dayjs from 'dayjs'
 import 'dayjs/locale/zh-cn'
@@ -1087,12 +1081,6 @@ const runWholeOCR = async (shotIdx: number) => {
 }
 .loading-hint { margin: 7px 0 0; color: var(--color-muted); font-size: 13px; }
 .first-route { padding: 18px; border: 1px solid var(--color-border); border-radius: 16px; background: var(--color-surface); margin-bottom: 16px; }
-.later-routes { max-height: 32vh; overflow: auto; }
-.later-routes > div { padding-top: 10px; border-top: 1px solid var(--color-border); }
-.first-route header, .first-route ol { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-.first-route header { justify-content: space-between; }
-.first-route ol { list-style: none; padding: 0; line-height: 1.7; }
-.first-route span, .first-route small { color: var(--color-muted); font-size: 12px; }
 .loading-cancel { margin-top: 12px; }
 .resume-trip { display: flex; align-items: center; gap: 12px; width: 100%; margin: -12px 0 24px; padding: 12px 16px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .resume-trip span:first-child { color: var(--color-muted); }
