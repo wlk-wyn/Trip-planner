@@ -526,7 +526,7 @@ import { officialPriceNeedsUpdate } from '@/utils/factDescription'
 import { applicableHotelQuote } from '@/utils/hotelQuote'
 import { buildHandbookHtml, buildIcs, downloadFile } from '@/utils/handbook'
 import { apiUrl } from '@/services/api'
-import { quoteJobs } from '@/utils/quoteJobs'
+import { quoteJobs, quoteLabel } from '@/utils/quoteJobs'
 import { lazyFeature } from '@/utils/lazyFeature'
 
 const latencyOpen = ref(false)
@@ -558,10 +558,11 @@ const quoteLabels = ref<Record<string, Record<string, string>>>({})
 watch([savedId, savedVersion], () => { quoteLabels.value = {} }, { flush: 'sync' })
 const ticketJobs = quoteJobs(
   ([trip, version]) => !runDisposed && savedId.value === trip && savedVersion.value === version,
-  ([, , date, id, visit], name, state) => {
-    if (date === visit) {
+  (args, name, state) => {
+    const [, , date, id, visit] = args
+    if (ticketJobs.latestVisit(args, name) === visit) {
       const labels = quoteLabels.value[date] ??= {}
-      labels[id] = state === 'pending' ? '查价中…' : state === 'failed' ? '查价未完成' : '查询结果已返回'
+      labels[id] = (date === visit ? '' : visit.slice(5) + ' · ') + quoteLabel(state)
     }
     if (state !== 'pending' && (!ticketContext.value || ticketContext.value.id !== id || ticketContext.value.date !== date)) {
       if (state === 'failed') message.warning(name + ' · 查价未完成，可重新打开查看')

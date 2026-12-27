@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { quoteJobs, quoteKey } from '../src/utils/quoteJobs.ts'
+import { quoteJobs, quoteKey, quoteLabel } from '../src/utils/quoteJobs.ts'
 import { lastQuote } from '../src/utils/ticketSnapshots.ts'
 import { awaitTicketQuery } from '../src/utils/ticketQuery.ts'
 
@@ -29,6 +29,25 @@ test('reopen joins one job, receives progress and saves by date and version', as
   assert.equal(lastQuote(quoteKey(args,'湖')).content,'商品')
   assert.equal(lastQuote(quoteKey([...args.slice(0,4),'2027-02-02'],'湖')),null)
   assert.equal(lastQuote(quoteKey(['trip',3,...args.slice(2)],'湖')),null)
+})
+
+test('alternate date survives background completion without crossing versions or places', async () => {
+  const jobs = quoteJobs(() => true, noop)
+  const visit = '2027-02-03'
+  const alternate = [...args.slice(0,4), visit]
+  const task = jobs.run(alternate, '湖', async () => ({ ...quote, visit_date: visit }), assert.fail, noop, noop)
+  assert.equal(jobs.latestVisit(args, '湖'), visit)
+  await task
+  assert.equal(jobs.latestVisit(args, '湖'), visit)
+  assert.equal(jobs.latestVisit(args, '山'), undefined)
+  assert.equal(jobs.latestVisit(['trip', 3, ...args.slice(2)], '湖'), undefined)
+})
+
+test('timeline counts explicit linked prices without promising admission or stock', () => {
+  assert.equal(quoteLabel({content: '[讲解（不含门票） ¥80/人](https://i.meituan.com/demo)'}), '1 条商品标价')
+  for (const content of ['政策价 ¥30', '[门票 ¥1XX](https://i.meituan.com/demo)', '[门票 ¥99](https://example.org/)']) {
+    assert.equal(quoteLabel({content}), '查看查询结果')
+  }
 })
 
 test('ignore obsolete jobs and reject crossed quotes', async () => {

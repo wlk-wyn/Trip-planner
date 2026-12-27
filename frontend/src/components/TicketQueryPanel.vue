@@ -7,6 +7,10 @@
         <button class="query-button" type="submit" :disabled="loading || panelWorking || !visitDate || visitDate < today">{{ loading ? '正在查询价格…' : result ? '更新价格' : '查询票种与价格' }}<span v-if="!loading" aria-hidden="true">↻</span></button>
       </form>
       <p v-if="visitDate !== dayDate" class="date-note">仅查询此日期的商品，不更改原行程。</p>
+      <div v-if="loading" class="background-query">
+        <span>{{ reconnecting ? '正在恢复连接' : '美团查价中' }} · 已等待 {{ Math.floor(elapsed) }} 秒<br>返回行程后会继续查询，完成时会提醒你。</span>
+        <button type="button" :disabled="panelWorking" @click="emit('close')">先看行程</button>
+      </div>
       <div class="ticket-scroll">
         <OfficialAdmissionPanel :trip-id="tripId" :version="version" :day-date="dayDate" :item-id="itemId" :visit-date="visitDate" />
         <section v-if="officialReference" class="saved-price" aria-label="已保存的官方票价参考"><strong>{{ officialReference.stale ? '历史官网票价参考' : '官网票价参考' }} · ¥{{ officialReference.amount }}/人</strong><p>{{ officialReference.scope }}。原按 {{ visitDate }} 作规划参考，{{ officialReference.checkedOn }} 查询；{{ officialReference.stale ? '记录超过24小时，请复核。' : '' }}非实时商品报价，不代表余票。</p></section>
@@ -14,8 +18,7 @@
         <div v-if="loading && !result" class="query-loading" role="status">
           <div class="section-heading"><h3>正在读取票种与价格</h3><span>美团</span></div>
           <div v-for="i in 2" :key="i" class="offer-skeleton" aria-hidden="true"><span></span><span></span><span></span></div>
-          <p v-if="reconnecting">连接暂时中断，正在恢复已发起的查询。可以关闭窗口稍后查看。</p>
-          <p v-else>后台查询中 · 已等待 {{ elapsed }} 秒。官方须知可先阅读；可以关闭窗口，结果会在行程页提示。</p>
+          <p>可以先阅读官方须知，无需重复提交。</p>
         </div>
         <div v-if="error" role="alert" class="query-error"><strong>{{ result ? '更新失败，保留上次报价' : '暂时无法显示查询结果' }}</strong><p>{{ error }}</p><button type="button" @click="search(true)">再试一次 ↗</button></div>
         <template v-if="result">
@@ -67,6 +70,11 @@ const visitDate = ref('')
 const loading = ref(false)
 const reconnecting = ref(false)
 const elapsed = ref(0)
+watch(loading, (running, _, cleanup) => {
+  if (!running) return
+  const tick = window.setInterval(() => { elapsed.value += 1 }, 1000)
+  cleanup(() => window.clearInterval(tick))
+}, { flush: 'sync' })
 const officialReference = computed(() => officialTicketReference(props.place, visitDate.value))
 const error = ref('')
 const result = ref<TicketQueryResult | null>(null)
@@ -84,8 +92,9 @@ const moreLinks = computed(() => {
 const queryTime = computed(() => result.value ? new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(result.value.queried_at)) : '')
 let generation = 0
 onUnmounted(() => { generation++ })
-watch(() => [props.open, props.tripId, props.dayDate, props.itemId], () => {
-  visitDate.value = props.dayDate < today ? today : props.dayDate
+watch(() => [props.open, props.tripId, props.version, props.dayDate, props.itemId, props.name], () => {
+  const last = props.jobs.latestVisit([props.tripId, props.version, props.dayDate, props.itemId, props.dayDate], props.name)
+  visitDate.value = last && last >= today ? last : props.dayDate < today ? today : props.dayDate
 }, { immediate: true })
 const queryArgs = computed(() => [props.tripId, props.version, props.dayDate, props.itemId, visitDate.value] as const)
 const snapshotKey = computed(() => quoteKey(queryArgs.value, props.name))
@@ -122,7 +131,7 @@ async function search(retry = false, resume?: TicketQueryState) {
     const response = await props.jobs.run(args, props.name,
       () => resume ? Promise.resolve(resume) : queryTickets(...args, retry),
       wait => readTicketQuery(...args, wait),
-      seconds => { if (request === generation) elapsed.value = seconds },
+      seconds => { if (request === generation) elapsed.value = Math.max(elapsed.value, seconds) },
       recovering => { if (request === generation) reconnecting.value = recovering }, resume ? 'resume' : retry ? 'refresh' : 'quote')
     if (!response || request !== generation) return
     result.value = response
@@ -131,6 +140,8 @@ async function search(retry = false, resume?: TicketQueryState) {
 }
 </script>
 <style scoped>
+.background-query { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 24px 14px; padding:12px 16px; border-radius:14px; background:var(--color-subtle); font-size:12px; line-height:1.6; }
+.background-query button { flex:none; border:1px solid var(--color-border); background:var(--color-bg,transparent); color:inherit; border-radius:20px; padding:8px 12px; cursor:pointer; }
 .ticket-query { color: var(--color-text); }
 .saved-price{border:1px solid var(--color-border);border-radius:14px;background:var(--color-subtle);padding:16px 18px;margin-bottom:22px;font-size:14px}.saved-price p{font-size:11px;line-height:1.8;color:var(--color-muted);margin:8px 0 0}
 .ticket-policy{margin-top:22px;border-top:1px solid var(--color-border)}.ticket-policy>summary{min-height:48px;display:flex;align-items:center;cursor:pointer;font-size:13px;font-weight:500}.ticket-policy>summary:focus-visible{outline:2px solid var(--travel-accent,#0071e3);outline-offset:2px}
