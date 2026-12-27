@@ -5,6 +5,7 @@ model chooses supplemental tools; simple new day trips may prefetch their theme.
 """
 
 from ..services.schedule_validator import validate_schedule
+import re
 import os
 import json
 import asyncio
@@ -37,7 +38,7 @@ from ..services.meal_timing import prepare_meal_times, repair_meal_timing, meal_
 from ..services.return_dinner import repair_return_dinner
 from ..services.initial_planning import (prepare_regions, fit_suggested_durations, fit_optional_visits,
                                         enforce_initial_windows, check_initial_repair, normalize_initial_repair)
-from ..services.initial_planning import initial_repair_days, restore_initial_timing
+from ..services.initial_planning import initial_repair_days, restore_initial_timing, has_day_instructions
 from ..services.lodging_policy import needs_lodging_search
 from ..services.initial_retrieval import initial_retrieval_calls
 
@@ -130,8 +131,14 @@ def _validation_failure(state: AgentState, request: TripRequest, exc: Exception,
 
 def _day_trip_options(request, current_plan, allow_hotels):
     # Opt in only for endpoints supporting DeepSeek's thinking switch.
-    if (os.getenv('LLM_FAST_DAY_TRIPS', '').lower() == 'true'
-            and current_plan is None and request.travel_days == 1 and not allow_hotels
+    single = (request.travel_days == 1 and not allow_hotels
+              and os.getenv('LLM_FAST_DAY_TRIPS', '').lower() == 'true')
+    text = request.free_text_input or ''
+    multi = (2 <= request.travel_days <= 5 and request.budget_mode == 'deferred'
+             and os.getenv('LLM_FAST_MULTIDAY_TRIPS', '').lower() == 'true'
+             and '轻松' in text and not has_day_instructions(request)
+             and not re.search(r'(?:不|别|无需|拒绝)[^，。；！？]{0,6}轻松|必去|必须|一定|指定|至少|紧凑|预约|[0-9]+[:：点]', text))
+    if ((single or multi) and current_plan is None
             and request.reference_mode == 'flexible' and request.reference_type in (None, 'none')
             and not (request.reference_content or request.reference_sources or request.reference_candidates)):
         return {'extra_body': {'thinking': {'type': 'disabled'}}}

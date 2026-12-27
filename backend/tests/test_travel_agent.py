@@ -32,6 +32,18 @@ PLAN = {
 
 
 class DayTripOptionsTests(unittest.TestCase):
+    def test_multiday_is_separate_and_preserves_constraints(self):
+        from app.agents.travel_agent import _day_trip_options
+        trip = REQUEST.model_copy(update=dict(travel_days=5, free_text_input='轻松逛杭州', budget_mode='deferred'))
+        with patch.dict('os.environ', LLM_FAST_DAY_TRIPS='true', LLM_FAST_MULTIDAY_TRIPS='false'):
+            self.assertFalse(_day_trip_options(trip, None, True))
+        with patch.dict('os.environ', LLM_FAST_MULTIDAY_TRIPS='true'):
+            self.assertTrue(_day_trip_options(trip, None, True))
+            self.assertFalse(_day_trip_options(trip, PLAN, True))
+            for change in [dict(travel_days=6), dict(budget_mode='active'), dict(reference_content='攻略'),
+                           *[dict(free_text_input=t) for t in ('不想轻松', '轻松，第二天去西湖', '轻松，必去西湖', '普通行程', '轻松，9点集合')]]:
+                self.assertFalse(_day_trip_options(trip.model_copy(update=change), None, True), change)
+
     def test_requires_opt_in_and_excludes_complex_requests(self):
         from app.agents.travel_agent import _day_trip_options
         with patch.dict('os.environ', LLM_FAST_DAY_TRIPS='false'):

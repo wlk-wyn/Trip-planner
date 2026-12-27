@@ -40,8 +40,11 @@ class ScorecardTests(unittest.TestCase):
             row = sample(4)
             row['context']['fast_day_trips_enabled'] = enabled
             rows.append(row)
+        multi = sample(5)
+        multi['context']['fast_multiday_enabled'] = True
+        rows.append(multi)
         report = dict(schema_version=1, public_case_file_sha256='suite',
                       sources=[dict(source_sha256_raw_bytes='abc', observations=rows)])
         lines = list(scorecard([report, report]))
-        self.assertEqual(len(lines), 7)
+        self.assertEqual(len(lines), 8)
         self.assertTrue(all('1/1' in line for line in lines[2:]))

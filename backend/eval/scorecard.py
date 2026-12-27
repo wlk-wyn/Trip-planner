@@ -56,11 +56,12 @@ def scorecard(reports):
             for row in source['observations']:
                 context = row.get('context') or {}
                 revision = context.get('git_revision')
-                fast = {True: '开', False: '关'}.get(context.get('fast_day_trips_enabled'), '未知')
+                switches = ('fast_day_trips_enabled', 'fast_multiday_enabled')
+                fast = '/'.join({True: '开', False: '关'}.get(context.get(k), '未知') for k in switches)
                 key = (report['public_case_file_sha256'], row['case_id'], row['cache_policy'] or '未知',
                        revision or '未知-' + digest, fast)
                 groups[key].append(row)
-    yield '| 案例集 | 案例 | 缓存策略 | 版本 | 一日游加速配置 | ' + ' | '.join(summarize([])) + ' |'
+    yield '| 案例集 | 案例 | 缓存策略 | 版本 | 加速配置（单日/多日） | ' + ' | '.join(summarize([])) + ' |'
     yield '| --- ' * (5 + len(summarize([]))) + '|'
     for (suite, case, cache, revision, fast), rows in sorted(groups.items()):
         cells = [suite[:8], case, cache, revision[:12], fast, *summarize(rows).values()]

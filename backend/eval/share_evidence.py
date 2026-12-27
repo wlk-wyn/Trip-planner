@@ -67,6 +67,7 @@ def public_context(context):
     runtime = context.get('runtime') if isinstance(context.get('runtime'), dict) else {}
     dependencies = context.get('dependencies') if isinstance(context.get('dependencies'), dict) else {}
     return {'git_revision': _hash(context.get('git_revision'), 40),
+            'fast_multiday_enabled': flag(context.get('fast_multiday_enabled')),
             'fast_day_trips_enabled': flag(context.get('fast_day_trips_enabled')),
             'source_dirty': flag(context.get('source_dirty')),
             'backend_source_sha256': _hash(source.get('sha256')),
