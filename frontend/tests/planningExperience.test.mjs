@@ -41,3 +41,17 @@ test('proposal compares walking and hotel arrival only with verified route times
   after.days[0].schedule.status = 'unverified'
   assert.deepEqual(proposalImpact(before, after)[0].lines, ['移除景点：山顶', '交通耗时待核实'])
 })
+
+test('proposal shows changed stop order, skips missing or identical routes', () => {
+  const items = ['酒店', '西湖', '午餐', '灵隐寺'].map((name, i) => ({ name, kind: i ? 'attraction' : 'hotel' }))
+  const before = { days: [{ date: '2026-12-10', attractions: [], meals: [], schedule: { items, segments: [], status: 'unverified' } }] }
+  const after = structuredClone(before)
+  const day = after.days[0]
+  day.schedule.items.reverse()
+  assert.deepEqual(proposalImpact(before, after)[0].route, { before: '西湖 → 午餐 → 灵隐寺', after: '灵隐寺 → 午餐 → 西湖' })
+  day.schedule.items.reverse()
+  day.schedule.items[0].start_time = '08:00'
+  assert.equal(proposalImpact(before, after)[0].route, null)
+  day.schedule = null
+  assert.equal(proposalImpact(before, after)[0].route, null)
+})

@@ -3,7 +3,7 @@
     <div class="page-header">
       <div class="hero-copy">
         <h1 class="page-title">下一站，想去哪儿？</h1>
-        <p class="page-subtitle">告诉我目的地、出行时间和你想怎么逛，我来排每天的路线。</p>
+        <p class="page-subtitle">说说想去哪儿、什么时候出发，我来安排每天的景点、三餐和交通。</p>
       </div>
     </div>
 
@@ -38,6 +38,12 @@
         <button v-if="budgetPending" class="reference-text-button" type="button" :disabled="intakeLoading || loading || referenceBusy" @click="submitIdea('先规划行程，预算稍后再定。')">先规划，预算稍后再定 →</button>
       </div>
       <div class="idea-composer">
+        <button v-if="!intakeHistory.length && !loading && (formData.city || formData.start_date || formData.end_date)"
+                type="button" class="draft-trip" aria-controls="trip-settings" :disabled="intakeLoading" @click="editTripDetails">
+          <strong>{{ formData.city || '选择目的地' }}</strong>
+          <span v-if="formData.start_date || formData.end_date">{{ formData.start_date?.format('M月D日') || '出发待定' }} — {{ formData.end_date?.format('M月D日') || '返程待定' }}</span>
+          <span>修改 ↗</span>
+        </button>
         <label class="idea-label sr-only" for="trip-idea">告诉我你的旅行想法</label>
         <a-textarea
           id="trip-idea"
@@ -132,19 +138,26 @@
       </div>
       <section v-if="!intakeHistory.length" v-reveal class="travel-scenes" aria-label="旅行场景">
         <div class="scene-grid">
-          <button v-for="scene in travelScenes" :key="scene.title" type="button" :title="scene.caption" :disabled="loading || intakeLoading || referenceBusy || !!pendingPlan" @click="chooseTravelScene(scene)">
-            <strong>{{ scene.title }}</strong>
-            <small>{{ formData.city || scene.city }} · {{ scene.caption.split(' · ')[1] }}</small>
+          <button v-for="(scene, index) in travelScenes" :key="scene.title" type="button" :title="scene.caption" :disabled="loading || intakeLoading || referenceBusy || !!pendingPlan" @click="chooseTravelScene(scene)">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round">
+              <path v-if="index === 0" d="M2 21h20M4 21V6l9-3v18m0-11h7v11M8 9h1m-1 4h1m-1 4h1m8-3v1"/>
+              <g v-else-if="index === 1"><circle cx="8" cy="7" r="3.5"/><circle cx="17" cy="11" r="2.5"/><path d="M2 20v-2a6 6 0 0 1 12 0v2m0-3a4 4 0 0 1 7 3"/></g>
+              <g v-else><circle cx="17" cy="6" r="2.5"/><path d="m2 18 7-13 7 13H2m12-4 3-3 5 7h-6M5 21h14"/></g>
+            </svg>
+            <span><strong>{{ scene.title }}</strong>
+              <small>{{ formData.city || scene.city }} · {{ scene.caption.split(' · ')[1] }}</small>
+            </span>
+            <span aria-hidden="true">↗</span>
           </button>
         </div>
-        <p v-if="sceneHint" class="scene-help" role="status">{{ sceneHint }}<template v-if="formData.start_date && formData.end_date"> · {{ formData.start_date.format('M月D日') }} — {{ formData.end_date.format('M月D日') }}</template></p>
+
       </section>
       <div class="advanced-entry">
         <button type="button" class="advanced-toggle" :aria-expanded="detailsOpen" @click="detailsOpen = !detailsOpen">
           <span>{{ detailsOpen ? '收起详细设置' : '详细设置' }}</span><span aria-hidden="true">{{ detailsOpen ? '−' : '+' }}</span>
         </button>
       </div>
-      <div class="settings-disclosure" :class="{ 'is-open': detailsOpen }" :inert="!detailsOpen" :aria-hidden="!detailsOpen">
+      <div id="trip-settings" class="settings-disclosure" :class="{ 'is-open': detailsOpen }" :inert="!detailsOpen" :aria-hidden="!detailsOpen">
         <div class="settings-disclosure-inner">
           <div v-if="detailsMounted" class="defaults">
             <small>此浏览器的常用偏好 · 交通、住宿、兴趣与每日时间</small>
@@ -198,7 +211,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, computed } from 'vue'
+import { ref, watch, computed, nextTick } from 'vue'
 import message from 'ant-design-vue/es/message'
 import { apiUrl } from '@/services/api'
 import type { ReferenceSource } from '@/types'
@@ -233,7 +246,10 @@ const travelScenes = [
   { title: '亲子时光', city: '上海', days: 2, caption: '上海两日 · 少些奔波', idea: '两个大人和一个六岁孩子的亲子旅行，每天最多两个景点，减少长时间交通，多安排适合孩子的活动和休息，保留三餐。住一间房，预算稍后再定。' },
   { title: '自然放空', city: '杭州', days: 1, caption: '杭州一日 · 公园与湖畔', idea: '两个人轻松逛公园和湖边，最多两个主体景点，不把停车场和游客中心当成景点，保留三餐、休息和拍照时间。预算稍后再定。' }
 ]
-const sceneHint = ref('')
+function editTripDetails() {
+  detailsOpen.value = true
+  nextTick(() => document.getElementById('trip-settings')?.scrollIntoView({ block: 'nearest' }))
+}
 function chooseTravelScene(scene: typeof travelScenes[number]) {
   if (loading.value || intakeLoading.value || referenceBusy.value || pendingPlan.value) return
   if (!formData.city.trim()) formData.city = scene.city
@@ -245,7 +261,6 @@ function chooseTravelScene(scene: typeof travelScenes[number]) {
     formData.end_date = start.add(scene.days - 1, 'day')
   }
   tripIdea.value = scene.idea
-  sceneHint.value = `草稿目的地：${formData.city}`
   document.getElementById('trip-idea')?.focus()
 }
 

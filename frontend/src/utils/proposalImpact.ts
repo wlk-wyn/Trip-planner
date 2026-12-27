@@ -22,6 +22,15 @@ function walkingMinutes(schedule?: DaySchedule | null) {
   return sum
 }
 
+function routeChange(old?: DaySchedule | null, next?: DaySchedule | null) {
+  const stops = (schedule?: DaySchedule | null) => schedule?.items.filter(item => item.kind !== 'hotel').map(item => item.name)
+  const before = stops(old)
+  const after = stops(next)
+  if (!before?.length || !after?.length || !before.every(Boolean) || !after.every(Boolean)) return null
+  if (before.length === after.length && before.every((name, index) => name === after[index])) return null
+  return { before: before.join(' → '), after: after.join(' → ') }
+}
+
 export function proposalImpact(before: TripPlan, after: TripPlan) {
   const edits = editPreview(before, after)
   return after.days.flatMap((day, index) => {
@@ -46,6 +55,6 @@ export function proposalImpact(before: TripPlan, after: TripPlan) {
     if (schedule?.status === 'feasible' && end) lines.push(`预计 ${end} ${last?.kind === 'hotel' ? '回到酒店' : '结束当天行程'}`)
     if (schedule?.status === 'conflict') lines.push('调整后仍有时间冲突')
     else if (!schedule || schedule.status === 'unverified') lines.push('交通耗时待核实')
-    return [{ day: index + 1, lines }]
+    return [{ day: index + 1, lines, route: routeChange(old, schedule) }]
   })
 }

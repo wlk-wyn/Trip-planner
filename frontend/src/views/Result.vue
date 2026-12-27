@@ -24,6 +24,10 @@
             <p>{{ proposal.proposal?.pace_note || proposal.proposal?.prompt }}</p>
             <template v-if="impact.length">
               <div v-for="day in impact" :key="day.day"><b>第 {{ day.day }} 天</b>
+                <div v-if="day.route" class="route-change">
+                  <span>原路线</span><span>{{ day.route.before }}</span>
+                  <strong>建议</strong><strong>{{ day.route.after }}</strong>
+                </div>
                 <ul><li v-for="line in day.lines" :key="line">{{ line }}</li></ul>
               </div>
             </template>
@@ -153,7 +157,7 @@
               </header>
               <details class="day-notes">
                 <summary>安排说明</summary>
-                <p class="day-facts">{{ day.attractions.length }} 个景点 · {{ visibleMeals(day).length }} 餐<template v-if="day.transportation"> · {{ day.transportation }}</template><template v-if="dayFare(day)"> · 公交地铁约 ¥{{ dayFare(day) }}</template><template v-if="day.hotel"> · 住 {{ day.hotel.name }}</template><span v-if="dayWeather(day)" class="day-weather" :class="{ wet: dayWeather(day)?.wet }"> · {{ dayWeather(day)?.text }}</span></p>
+                <p class="day-facts">{{ day.transportation || '当天路线' }}<template v-if="dayFare(day)"> · 公交地铁约 ¥{{ dayFare(day) }}</template><template v-if="day.hotel"> · 住 {{ day.hotel.name }}</template><span v-if="dayWeather(day)" class="day-weather" :class="{ wet: dayWeather(day)?.wet }"> · {{ dayWeather(day)?.text }}</span></p>
                 <p v-if="day.description">{{ day.description }}</p>
                 <p v-if="day.route_notes">{{ day.route_notes }}</p>
                 <p v-for="note in dayAdjustments(day)" :key="note">{{ note }}</p>
@@ -375,7 +379,10 @@
       </div>
       <aside class="result-aside" aria-label="当天路线地图">
         <section id="map" class="aside-map" :class="{ 'map-open': mobileMapOpen }" aria-label="行程地图">
-          <header class="map-heading"><div><small>当天路线</small><strong>第 {{ (activeDays[0] || 0) + 1 }} 天 · {{ dayTheme(tripPlan.days[activeDays[0] || 0]) }}</strong></div><button type="button" class="map-overview" :disabled="mapPhase !== 'ready'" @click="selectedStop = ''; redrawDayMap()">全日路线</button><button class="map-close" type="button" aria-label="收起地图" @click="mobileMapOpen = false">×</button></header>
+          <header class="map-heading"><div><small>第 {{ (activeDays[0] || 0) + 1 }} 天 · {{ focusedPlace ? '已选地点' : '当天路线' }}</small>
+            <strong aria-live="polite">{{ focusedPlace?.name || dayTheme(tripPlan.days[activeDays[0] || 0]) }}</strong></div>
+            <button v-if="focusedPlace" type="button" class="map-overview map-return" @click="showTimelineStop">查看行程</button>
+            <button type="button" class="map-overview" :disabled="mapPhase !== 'ready'" @click="selectedStop = ''; redrawDayMap()">全日路线</button><button class="map-close" type="button" aria-label="收起地图" @click="mobileMapOpen = false">×</button></header>
           <div id="amap-container" v-show="!mapError" :data-map-phase="mapPhase" :aria-busy="mapPhase === 'loading'" style="width: 100%; height: 100%"></div>
           <div v-if="!mapError && mapPhase !== 'ready'" class="map-tile-notice">
             <span role="status">{{ mapPhase === 'slow' ? '底图加载较慢，路线仍可在时间线查看。' : '正在加载高德底图…' }}</span>
@@ -957,6 +964,18 @@ async function openMobileMap() {
   await initMap()
   redrawDayMap()
 }
+async function showTimelineStop() {
+  mobileMapOpen.value = false
+  await nextTick()
+  const rows = dayPanels.value?.querySelectorAll<HTMLElement>('[data-stop-id]')
+  const row = Array.from(rows || []).find(el => el.dataset.stopId === selectedStop.value)
+  row?.scrollIntoView({ block: 'nearest', behavior: dayMotion.value ? 'smooth' : 'instant' })
+  row?.querySelector('button')?.focus({ preventScroll: true })
+}
+function selectMapStop(id: string) {
+  selectedStop.value = id
+  if (id && !window.matchMedia('(max-width: 1023px)').matches) void showTimelineStop()
+}
 async function focusStop(identity: string) {
   selectedStop.value = identity
   if (window.matchMedia('(max-width: 1023px)').matches) mobileMapOpen.value = true
@@ -1531,7 +1550,7 @@ const addAttractionMarkers = (AMap: any) => {
       content: `<div style="width:24px;height:24px;border-radius:50%;background:${colors[stop.kind]};color:#fff;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600">${label}</div>`,
     })
     marker.on('click', () => {
-      selectedStop.value = 'timelineId' in stop ? stop.timelineId as string : stop.place.item_id || ''
+      selectMapStop('timelineId' in stop ? stop.timelineId as string : stop.place.item_id || '')
       new AMap.InfoWindow({
         content: `<div style="padding:8px 10px;font-size:13px;line-height:1.7"><strong>${escapeHtml(name)}</strong><br>${names[stop.kind]} · 第${day.day_index + 1}天<br><span style="color:#666">${escapeHtml(stop.place.address || '')}</span></div>`,
         offset: new AMap.Pixel(0, -14),
@@ -1551,7 +1570,7 @@ const addAttractionMarkers = (AMap: any) => {
     })
     marker.on('click', () => {
       const venue = day.attractions.find(place => place.poi_id === point.venue_poi_id)
-      if (venue) selectedStop.value = venue.item_id || ''
+      if (venue) selectMapStop(venue.item_id || '')
       new AMap.InfoWindow({ content: `<div style="padding:8px 10px;font-size:12px;line-height:1.7"><strong>${escapeHtml(point.name)}</strong><br>${label}口门址参考，非实时开放保证<br>请按预约与官方公告核对。</div>`, offset: new AMap.Pixel(0, -12) }).open(map, marker.getPosition())
     })
     return marker
@@ -1564,6 +1583,10 @@ const addAttractionMarkers = (AMap: any) => {
 </script>
 
 <style scoped>
+.route-change { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; padding: 10px; margin-block: 6px; background: var(--color-subtle); color: var(--color-muted); border-radius: 10px; overflow-wrap: anywhere; }
+.route-change strong { color: var(--agent-ink); }
+@media(min-width: 1024px) { .map-heading .map-return { display: none; } }
+.map-heading button { flex-shrink: 0; }
 .proposal-card { padding: 14px; border: 1px solid var(--color-border); border-radius: 14px; background: var(--color-surface); font-size: 13px; line-height: 1.6; }
 .proposal-card > strong { font-size: 15px; }
 .proposal-card p { color: var(--color-muted); margin: 4px 0 10px; }

@@ -1,6 +1,11 @@
 <template>
   <section class="schedule" :class="day.schedule?.status" aria-label="当天时间线">
-    <div class="schedule-heading"><span>{{ day.schedule?.window_start || day.start_time || '09:00' }} — {{ day.schedule?.window_end || day.end_time || '20:00' }}</span></div>
+    <div class="schedule-heading"><span>{{ day.schedule?.window_start || day.start_time || '09:00' }} — {{ day.schedule?.window_end || day.end_time || '20:00' }}</span>
+      <template v-if="!editing">
+        <span>{{ day.attractions.length }} 个景点 · {{ visibleMeals(day).length }} 餐</span>
+        <span v-if="minutes != null && minutes > 0">预计交通 {{ minutes }} 分钟</span>
+      </template>
+    </div>
     <div v-if="editing" class="time-controls">
       <label>出发时间<input type="time" :value="day.start_time || '09:00'" @input="day.start_time = ($event.target as HTMLInputElement).value" /></label>
       <label>结束时间<input type="time" :value="day.end_time || '20:00'" @input="day.end_time = ($event.target as HTMLInputElement).value" /></label>
@@ -14,7 +19,7 @@
       <button v-if="availabilityIssue || day.schedule.conflicts.length" type="button" class="schedule-action" :disabled="actionsDisabled" @click="emit('fix')">查看调整方案 →</button>
       <ol class="timeline"><li v-for="({ item, segment, photo, admission }, i) in stops" :key="item.id" :data-stop-kind="item.kind">
         <p v-if="(waitingBefore(day, i) ?? 0) >= 15" class="stop-wait">下一项安排前预留 {{ waitingBefore(day, i) }} 分钟</p>
-        <div class="timeline-stop" :class="{ 'is-selected': selectedId === item.id }">
+        <div class="timeline-stop" :data-stop-id="item.id" :class="{ 'is-selected': selectedId === item.id }">
           <div class="stop-time" :class="{ 'time-unknown': !item.start_time }"><strong>{{ item.start_time || '时间待核实' }}</strong></div>
           <span class="stop-dot" :class="item.kind" aria-hidden="true"></span>
           <div class="stop-content">
@@ -58,6 +63,8 @@
 </template>
 <script setup lang="ts">
 import { computed } from 'vue'
+import { travelMinutes } from '@/utils/stopContext'
+import { visibleMeals } from '@/utils/dayPresentation'
 import type { DayPlan, DaySchedule, RouteSegment } from '@/types'
 import type { AdmissionStatus } from '@/types/admission'
 import { admissionLabels } from '@/utils/admissionStatus'
@@ -67,6 +74,7 @@ import { waitingBefore } from '@/utils/scheduleWait'
 import { visitGateLabel, routeGateLabel, officialGateUrl } from '@/utils/routingPoints'
 const props = defineProps<{ day: DayPlan; quotes?: Record<string, string>; editing: boolean; selectedId?: string; availabilityIssue?: string; ticketEnabled?: boolean; actionsDisabled?: boolean; loadPhoto: (name: string) => Promise<string | null>; admissions?: Record<string, AdmissionStatus> }>()
 const emit = defineEmits<{ select: [id: string]; tickets: [id: string]; fix: []; recheck: [] }>()
+const minutes = computed(() => travelMinutes(props.day.schedule))
 const stops = computed(() => {
   const schedule = props.day.schedule
   return schedule?.items.map((item, index) => ({
@@ -104,7 +112,7 @@ const entryLabel = (id: string) => {
 </script>
 <style scoped>
 .schedule { margin: 14px 0; color: var(--color-text); font-size: 13px; }
-.schedule-heading { color: var(--color-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.schedule-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; color: var(--color-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .schedule-action { padding: 3px 0; border: 0; background: transparent; color: var(--travel-accent); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .schedule-action:disabled { color: var(--color-muted); cursor: not-allowed; }
 .time-controls { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
@@ -114,7 +122,8 @@ const entryLabel = (id: string) => {
 .timeline { margin: 10px 0; padding: 0; list-style: none; }
 .timeline > li { position: relative; }
 .timeline > li:not(:last-child)::before { content: ''; position: absolute; left: 72px; top: 16px; bottom: -16px; width: 1px; background: var(--color-border); }
-.timeline-stop { display: grid; grid-template-columns: 57px 12px minmax(0, 1fr); gap: 10px; padding: 6px 0 7px; }
+.schedule-heading span:first-child { color: var(--color-text); font-weight: 600; }
+.timeline-stop { scroll-margin-block: 145px 85px; display: grid; grid-template-columns: 57px 12px minmax(0, 1fr); gap: 10px; padding: 6px 0 7px; }
 .stop-time strong { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .time-unknown strong { color: var(--color-muted); font-size: 11px; font-weight: 400; }
 .stop-dot { width: 9px; height: 9px; margin: 6px auto 0; background: var(--color-text); border: 2px solid var(--color-surface); box-shadow: 0 0 0 1px var(--color-border); border-radius: 50%; z-index: 1; }
@@ -125,7 +134,7 @@ const entryLabel = (id: string) => {
 .stop-content h4 { min-width: 0; margin: 0; font-size: 15px; font-weight: 600; }
 .stop-content h4 button { padding: 0; border: 0; background: none; color: inherit; cursor: pointer; font: inherit; text-align: left; }
 .stop-content h4 button span { color: var(--color-muted); font-size: 11px; }
-.timeline-stop.is-selected .stop-content { background: var(--color-subtle); outline: 1px solid var(--color-border); border-radius: 6px; }
+.timeline-stop.is-selected .stop-content { background: var(--agent-tint); outline: 4px solid var(--agent-tint); border-radius: 6px; }
 .stop-meta, .gate-reference { margin: 2px 0 0; font-size: 11px; line-height: 1.6; color: var(--color-muted); }
 .admission-summary { display: flex; flex-wrap: wrap; gap: 2px 10px; }
 .stop-dot.meal { background: #a1602a; }
