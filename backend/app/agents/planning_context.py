@@ -176,7 +176,7 @@ def planning_context(request: TripRequest, current_plan: TripPlan | None, user_m
         scope = {pace_day - 1}
     if current_context:
         from ..services.current_itinerary import pace_reference, timeline_reference
-        pace_requested = re.search(r'轻松|少走|太赶|慢一点|慢一些|别太累', user_message)
+        pace_requested = pace_day is not None or re.search(r'轻松|少走|太赶|慢一点|慢一些|别太累', user_message)
         for index,(data,day) in enumerate(zip(current_context['days'],current_plan.days)):
             data['daily_window_note']='start_time/end_time为出发及返回窗口，不能当作入园时刻'
             data['timeline_reference']=timeline_reference(day,request)

@@ -340,6 +340,39 @@ class TravelAgent:
                        else ' 部分三餐时间偏离常规用餐时段，请查看提示，或告知你的用餐习惯。')
             result['reply'] = (result.get('reply') or '') + message
 
+    async def _dialogue_revision(self, current, request, swap, selection, progress):
+        from ..services.trip_dialogue import swap_visits
+        from ..services.ticket_bookings import preserve_bookings
+        from ..services.opening_hours import hours_issues
+        from ..services.plan_overview import plan_overview, day_outline
+        if swap:
+            plan, days = swap_visits(current, swap)
+            reply = f'拟互换第 {days[0].day_index+1} 天和第 {days[1].day_index+1} 天的景点和餐饮，住宿、出发窗口和交通方式不变。'
+        else:
+            index, meal, poi = selection
+            day = current.days[index]
+            op = dict(action='replace', kind='meal', date=day.date, item_id=meal.item_id, poi_id=poi['poi_id'])
+            plan, _ = apply_patch(current, PlanPatch.model_validate({'operations': [op]}),
+                                  {'restaurants_info': json.dumps([poi])}, {index})
+            changed = plan.days[index]
+            changed.visit_order = list(day.visit_order)
+            changed.planned_start_times = dict(day.planned_start_times)
+            days = [changed]
+            reply = f'第 {index+1} 天拟把「{meal.restaurant or meal.name}」换成「{poi["name"]}」，其余地点不变。'
+        preserve_bookings(plan, current)
+        check_reference_constraints(plan, request)
+        await self._check_schedule(plan.model_copy(update={'days': days}), request, progress)
+        for day in days:
+            day.description = day_outline(day)
+            issues = hours_issues(day)
+            conflict = next((item for item in issues if item['code'] in {'opening_hours_conflict', 'closed_day', 'opening_weekday_uncovered'}), None)
+            if conflict:
+                raise ValueError(conflict['message'] + '，已保留原安排。')
+            if not day.schedule or day.schedule.status != 'feasible' or day.schedule.conflicts:
+                reply += f' 第 {day.day_index+1} 天仍有时间冲突或交通待核实。'
+        plan.overall_suggestions = plan_overview(plan)
+        return plan, reply + ' 请核对开放与预约后再确认。', True, []
+
     async def run(
         self, request: TripRequest, current_plan: Optional[TripPlan] = None,
         user_message: str = "", history: Optional[list[dict[str, str]]] = None,
@@ -350,6 +383,19 @@ class TravelAgent:
         if current_plan is not None:
             if pace_day is not None and not 1 <= pace_day <= len(current_plan.days):
                 return current_plan, f'这趟行程共 {len(current_plan.days)} 天。你想把哪一天安排得轻松一些？', False, []
+            from ..services.trip_dialogue import SWAP, compact, resolve
+            swap = SWAP.fullmatch(compact(user_message))
+            response = None if swap else await resolve(current_plan, request, user_message, history)
+            if response and not response[1]:
+                return current_plan, response[0], False, []
+            if swap or response:
+                if any(c.priority == 'required' and (c.status != 'matched' or not c.place) for c in request.reference_candidates):
+                    return current_plan, '请先确认必去地点的地图匹配。', False, []
+                try:
+                    return await self._dialogue_revision(current_plan, request, swap,
+                                                         response[1] if response else None, progress)
+                except ValueError as exc:
+                    return current_plan, str(exc), False, []
             from ..services.current_itinerary import saved_places_answer, saved_route_answer, saved_directions_answer
             from ..services.current_itinerary import focused_request, focused_followup
             focused = (focused_request(current_plan, user_message, request)

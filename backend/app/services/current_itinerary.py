@@ -22,6 +22,8 @@ def timeline_reference(day,request=None):
 def requested_pace_day(text):
     """The numbered day in the focused 'make this day easier' action."""
     match = re.fullmatch(r'(?:请)?(?:帮我)?(?:把|让)?第\s*([\d一二两三四五六七八九十]+)\s*天(?:的)?(?:行程)?(?:安排得?)?轻松(?:一点|一些|点)[。！! ]*', text.strip())
+    if not match:
+        match = re.fullmatch(r'第\s*([\d一二两三四五六七八九十]+)\s*天(?:的行程)?(?:感觉|有点|实在)?太(?:累|赶)了?[。！! ]*', text.strip())
     return _number(match[1]) if match else None
 
 
