@@ -120,10 +120,13 @@ def explicit_choice(poi, request=None, keyword=''):
     aliases = {normalized(name)}
     # A requested pavilion such as 养心殿 must survive a broad parent query.
     tail = re.split(r'[-—－]', name)[-1]
-    if len(tail) >= 3:
+    if len(tail) >= 3 or minor_feature(poi):
         aliases.add(normalized(tail))
     text = normalized(keyword)
     if request:
+        if minor_feature(poi) and any(tail in s for s in [request.free_text_input or '', request.reference_content or '',
+                                                         *(source.text or '' for source in request.reference_sources)]):
+            return True
         text += normalized('\n'.join([request.free_text_input or '', request.reference_content or '',
                                      *(s.text or '' for s in request.reference_sources)]))
         if request.reference_mode == 'strict':
@@ -151,10 +154,24 @@ def nearby_parent(child, parent):
     return math.hypot((x[0]-y[0])*111.32*math.cos(lat), (x[1]-y[1])*110.57) <= 5
 
 
+def minor_feature(poi):
+    """Conservative filter for individually mapped objects inside attractions."""
+    name = re.split(r'[-—－]', poi.get('name') or '')[-1].strip()
+    if not parent_id(poi.get('parent_poi_id'), poi.get('poi_id')):
+        return False
+    if re.fullmatch(r'(?:第?[一二三四五六七八九十0-9]+号)?木平台', name):
+        return True
+    return ('植物园' in (poi.get('address') or '')
+            and name in {'石楠', '红叶石楠', '香樟', '银杏', '桂花', '水杉', '玉兰'})
+
+
 def select_candidates(pois, request=None, keyword=''):
     by_id = {p.get('poi_id'): p for p in pois if p.get('poi_id')}
     kept, notes = [], []
     for poi in pois:
+        if minor_feature(poi) and not explicit_choice(poi, request):
+            notes.append(f'{poi["name"]}是园内细节点位，不默认安排为独立一站。')
+            continue
         if explicit_choice(poi, request, keyword):
             kept.append(poi)
             continue
@@ -211,6 +228,8 @@ def overlap_issues(plan, request=None):
 
 
 def concrete_visit(poi):
+    if minor_feature(poi):
+        return False
     name = poi.get('name') or ''
     if not name or re.search(r'酒店|餐饮|住宅|停车场|交通设施|购物服务', poi.get('category') or '') or FACILITY.search(name) or re.search(r'停车|厕所|门票|售票|游客中心|服务点|出入口|[东西南北正]门$|码头售票', name):
         return False

@@ -27,6 +27,7 @@ from app.services.plan_checks import known_cost
 from app.services.cost_breakdown import build_cost_report
 RESULTS = Path(__file__).resolve().parent / "results"
 EXPECT_KEYS = {"max_attractions_per_day", "exclude_keywords", "include_keywords", "include_all_keywords", "budget", "activity_after", "allowed_route_modes"}
+EXPECT_KEYS.update({"daily_meals", "nightly_lodging", "distinct_stops", "avoid_minor_features", "no_shared_parent_days"})
 
 
 def constraint_results(plan, expect, request=None):
@@ -36,6 +37,31 @@ def constraint_results(plan, expect, request=None):
         raise ValueError(f"Unsupported expectations: {sorted(unsupported)}")
     texts = [f"{a.name}{a.category or ''}" for d in plan.days for a in d.attractions]
     results = {}
+    if "daily_meals" in expect:
+        results["daily_meals"] = bool(plan.days) and all(
+            set(expect["daily_meals"]) <= {m.type for m in d.meals if m.poi_id and m.location}
+            for d in plan.days)
+    if "nightly_lodging" in expect:
+        nights = plan.days[:-1]
+        results["nightly_lodging"] = len(nights) == expect["nightly_lodging"] and all(
+            d.hotel and d.hotel.poi_id and d.hotel.location for d in nights)
+    stops = [p for d in plan.days for p in d.attractions]
+    if expect.get("distinct_stops"):
+        ids = [p.poi_id for p in stops]
+        results["distinct_stops"] = (len(set(ids)) == len(ids)) if ids and all(ids) else None
+    if expect.get("avoid_minor_features"):
+        from app.services.attraction_candidates import minor_feature, FACILITY
+        results["avoid_minor_features"] = bool(stops) and not any(
+            minor_feature(p.model_dump()) or FACILITY.search(p.name) for p in stops)
+    if expect.get("no_shared_parent_days"):
+        from app.services.initial_planning import _area_membership
+        parents = _area_membership(stops)
+        day_sets = [{parents[p.poi_id] for p in d.attractions if p.poi_id in parents} for d in plan.days]
+        # Only observed links can contradict the expectation. Missing links
+        # cannot certify that every day is in a separate scenic area.
+        split = sum(map(len, day_sets)) > len(set(parents.values()))
+        complete = bool(stops) and all(p.poi_id in parents for p in stops)
+        results["no_shared_parent_days"] = False if split else True if complete else None
     if "max_attractions_per_day" in expect:
         results["max_attractions_per_day"] = bool(plan.days) and all(len(d.attractions) <= expect["max_attractions_per_day"] for d in plan.days)
     if "exclude_keywords" in expect:

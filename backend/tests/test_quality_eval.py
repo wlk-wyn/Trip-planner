@@ -17,6 +17,18 @@ from test_travel_agent import REQUEST
 
 
 class EvaluationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_acceptance_checks(self):
+        plan = await self.good()
+        checks = constraint_results(plan, {'daily_meals': ['breakfast', 'lunch', 'dinner'],
+                                          'nightly_lodging': 1, 'distinct_stops': True,
+                                          'no_shared_parent_days': True})
+        self.assertFalse(checks['daily_meals'])
+        self.assertFalse(checks['nightly_lodging'])
+        self.assertTrue(checks['distinct_stops'])
+        self.assertIsNone(checks['no_shared_parent_days'])
+        plan.days[0].attractions[1].poi_id = plan.days[0].attractions[0].poi_id
+        self.assertFalse(constraint_results(plan, {'distinct_stops': True})['distinct_stops'])
+
     async def good(self):
         plan = sample(2)
         for i, place in enumerate(plan.days[0].attractions):

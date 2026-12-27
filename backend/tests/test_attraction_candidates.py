@@ -28,6 +28,14 @@ def nested():
 
 
 class AttractionCandidateTests(unittest.TestCase):
+    def test_minor_features_are_not_main_stops_unless_requested(self):
+        plant = dict(CHILD, name='石楠', address='杭州植物园内')
+        deck = dict(CHILD, name='四公园-三号木平台', poi_id='deck')
+        view = dict(CHILD, name='灵峰探梅', poi_id='view')
+        self.assertEqual(select_candidates([plant, deck, view], REQUEST, '三号木平台')[0], [view])
+        named = REQUEST.model_copy(update={'free_text_input': '看石楠，再去三号木平台'})
+        self.assertEqual(select_candidates([plant, deck], named)[0], [plant, deck])
+
     def test_hangzhou_parent_is_narrowed_before_meals_and_routing(self):
         request = REQUEST.model_copy(update={'travel_days': 2, 'free_text_input': '每天最多两个主体景点'})
         root = dict(ROOT, poi_id='B023B13L9M', name='杭州西湖风景名胜区', coordinates=[120.13, 30.24])

@@ -1,0 +1,97 @@
+[
+  {
+    "id": "accept-hz",
+    "city": "杭州",
+    "days": 3,
+    "party_size": 2,
+    "room_count": 1,
+    "budget_mode": "deferred",
+    "preferences": [
+      "自然风光"
+    ],
+    "free_text": "两个人轻松逛杭州，喜欢公园和湖边散步。每天最多两个主体景点，保留早午晚三餐和休息。预算稍后再定。",
+    "expect": {
+      "max_attractions_per_day": 2,
+      "daily_meals": [
+        "breakfast",
+        "lunch",
+        "dinner"
+      ],
+      "nightly_lodging": 2,
+      "distinct_stops": true,
+      "avoid_minor_features": true
+    }
+  },
+  {
+    "id": "accept-bj",
+    "city": "北京",
+    "days": 2,
+    "party_size": 2,
+    "room_count": 1,
+    "budget_mode": "deferred",
+    "preferences": [
+      "历史文化"
+    ],
+    "free_text": "两个人轻松逛北京，想逛历史古迹和博物馆。每天最多两个主体景点，保留早午晚三餐和休息。预算稍后再定。",
+    "expect": {
+      "max_attractions_per_day": 2,
+      "daily_meals": [
+        "breakfast",
+        "lunch",
+        "dinner"
+      ],
+      "nightly_lodging": 1,
+      "distinct_stops": true,
+      "avoid_minor_features": true
+    }
+  },
+  {
+    "id": "accept-cd",
+    "city": "成都",
+    "days": 2,
+    "party_size": 2,
+    "room_count": 1,
+    "budget_mode": "deferred",
+    "preferences": [
+      "美食"
+    ],
+    "free_text": "两个人轻松逛成都，想看熊猫，尝本地小吃。每天最多两个主体景点，保留早午晚三餐和休息。预算稍后再定。",
+    "expect": {
+      "max_attractions_per_day": 2,
+      "daily_meals": [
+        "breakfast",
+        "lunch",
+        "dinner"
+      ],
+      "nightly_lodging": 1,
+      "distinct_stops": true,
+      "avoid_minor_features": true,
+      "include_keywords": [
+        "熊猫"
+      ]
+    }
+  },
+  {
+    "id": "accept-sh",
+    "city": "上海",
+    "days": 1,
+    "party_size": 2,
+    "room_count": 1,
+    "budget_mode": "deferred",
+    "preferences": [
+      "城市漫步"
+    ],
+    "free_text": "两个人轻松逛上海，想沿江散步，看看老建筑。每天最多两个主体景点，保留早午晚三餐和休息。预算稍后再定。",
+    "expect": {
+      "max_attractions_per_day": 2,
+      "daily_meals": [
+        "breakfast",
+        "lunch",
+        "dinner"
+      ],
+      "nightly_lodging": 0,
+      "distinct_stops": true,
+      "avoid_minor_features": true
+    }
+  }
+]
