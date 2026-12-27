@@ -73,6 +73,29 @@ class RegionTests(unittest.TestCase):
             place.visit_duration = 180
         self.assertEqual(prepare_regions(plan, REQUEST)[1], [])
 
+    def test_pace_is_soft_and_respects_limits(self):
+        for text, expected in [('轻松逛', [1, 2]), ('适中', [2, 3]), ('紧凑', [3, 4]),
+                               ('不想紧凑', [2, 3]), ('紧凑，每天最多两个景点', [2, 2])]:
+            advice = planning_advice(REQUEST.model_copy(update={'free_text_input': text}))
+            self.assertEqual(advice['pace_guidance']['suggested_daily_range'], expected)
+            self.assertEqual(advice['visit_budgets'], planning_advice(REQUEST)['visit_budgets'])
+
+    def test_cross_day_swap_respects_registered_weekday(self):
+        plan = regional_plan()
+        for place in plan.days[0].attractions:
+            place.open_hours = '周一至周六 09:00-17:00'
+        self.assertFalse(prepare_regions(plan, REQUEST)[1])
+
+    def test_refinement_matches_shortest_spatial_screen(self):
+        from itertools import permutations
+        plan = sample(5)
+        for p, (x, y) in zip(plan.days[0].attractions, [(0,0),(1,2),(3,3),(1,5),(4,0)]):
+            p.location.longitude += x * .02
+            p.location.latitude += y * .02
+        prepared, _ = prepare_regions(plan, REQUEST)
+        best = min(_cost(path) for path in permutations(plan.days[0].attractions))
+        self.assertLessEqual(_cost(prepared.days[0].attractions), best + .05)
+
     def test_budget_reserves_meals_buffers_and_unverified_travel(self):
         advice = planning_advice(REQUEST)
         self.assertEqual(advice['available_minutes'], 660)

@@ -73,6 +73,15 @@ class MealServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pending,[]);self.assertEqual(self.day.meals[0].poi_id,'乙餐厅')
         self.assertEqual(self.day.meals[0].open_hours,'11:30-15:00')
 
+    def test_local_food_and_explicit_preferences_rank_only_eligible_places(self):
+        choices = [candidate(name, '11:30-15:00') for name in ('甲餐厅', '乙杭帮菜餐厅', '丙素食餐厅')]
+        choices.append(candidate('丁素食餐厅', '07:00-08:00'))
+        for text, expected in [('', '乙杭帮菜餐厅'), ('喜欢素食', '丙素食餐厅'), ('不吃杭帮菜', '甲餐厅')]:
+            self.day.meals = []
+            LangGraphTripPlanner._place_nearby_meals([(self.day, 'lunch', self.day.attractions[0].location)],
+                [choices], set(), 2, request=self.request.model_copy(update={'free_text_input': text}))
+            self.assertEqual(self.day.meals[0].poi_id, expected)
+
     def test_unknown_hours_are_kept_and_cannot_force_a_large_detour(self):
         for known_lon,expected in ((116.401,'乙餐厅'),(116.42,'甲餐厅')):
             self.day.meals=[]

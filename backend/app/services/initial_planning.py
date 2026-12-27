@@ -6,7 +6,8 @@ Suggested durations are relaxed only after checked timing proves a conflict.
 import math
 import asyncio
 import re
-from itertools import combinations
+from itertools import combinations, permutations
+from .opening_hours import parse_place_hours
 
 from .reference_service import normalized
 from .schedule_validator import minutes
@@ -29,6 +30,20 @@ def has_day_instructions(request):
         r'\d{1,2}月\d{1,2}[日号]|\d{4}-\d{1,2}-\d{1,2}|周[一二三四五六日天]|星期|先.*再|然后', text))
 
 
+def pace_guidance(request, available, limit):
+    text = request.free_text_input or ''
+    pace = '适中'
+    for match in re.finditer(r'轻松|慢游|休闲|适中|紧凑|多逛几个|不赶路', text):
+        if re.search(r'(?:不想|不要|不用|别|不|无需)(?:太|很)?$', text[:match.start()]):
+            continue
+        pace = {'紧凑': '紧凑', '多逛几个': '紧凑', '适中': '适中'}.get(match[0], '轻松')
+    low, high = {'轻松': (1, 2), '适中': (2, 3), '紧凑': (3, 4)}[pace]
+    # Soft hints only. Never add fillers or drop a named visit to match a range.
+    high = min(high, max(1, available // 150), limit if limit is not None else high)
+    return {'pace': pace, 'suggested_daily_range': [min(low, high), high],
+            'guidance': '优先遵守用户具体要求。整日优先安排同片区一主一辅，轻松游也可搭配顺路的短停；大型场馆或远郊可单独一天。不要凑数、删必去或压缩三餐。除非指定单一主题，连续几天优先搭配不同体验，避免重复同类公园、寺庙或商圈。'}
+
+
 def planning_advice(request):
     from .evening_planning import wants_evening
     from .daily_limits import daily_attraction_limit
@@ -42,8 +57,10 @@ def planning_advice(request):
         rows.append({'attractions': count, 'meal_reserve_minutes': 150,
                      'buffer_reserve_minutes': buffer,
                      'suggested_total_visit_minutes': max(0, available - 150 - buffer - travel_reserve)})
-    return {'daily_window': [request.daily_start_time, request.daily_end_time],
-            'explicit_max_attractions_per_day': daily_attraction_limit(request),
+    limit = daily_attraction_limit(request)
+    return {'pace_guidance': pace_guidance(request, available, limit),
+            'daily_window': [request.daily_start_time, request.daily_end_time],
+            'explicit_max_attractions_per_day': limit,
             'evening_requirement': ('用户要求夜景或夜游：选择有夜游特点的真实候选，并在18:00后保留至少30分钟，安排晚餐及返回交通；不要仅在白天景点描述中写夜景。日落、亮灯、开放和预约需另核实。' if wants_evening(request) else None),
             'meal_start_guidance': '默认早餐07:00—10:30、午餐11:30—14:00、晚餐17:00—20:00开始。按上午实际停留与交通安排午餐，不要机械放在一半景点之后；保留三餐与缓冲，用户明确用餐时刻优先。餐厅营业时段还需独立核对。',
             'available_minutes': available, 'traffic_planning_reserve_minutes': travel_reserve,
@@ -78,6 +95,15 @@ def _ordered(places, hotel=None):
     return min(candidates, key=lambda p: _cost(p, hotel))
 
 
+def _refine_order(day):
+    # Only run once per editable day, never inside the cross-day swap loop.
+    places = day.attractions
+    if len(places) < 3:
+        return places
+    best = min(permutations(places), key=lambda path: _cost(path, day.hotel))
+    return list(best) if _cost(best, day.hotel) + .05 < _cost(places, day.hotel) else places
+
+
 def prepare_regions(plan, request):
     """Keep counts and all visits, swap nearby regions only when instructions permit.
 
@@ -98,6 +124,14 @@ def prepare_regions(plan, request):
         day = result.days[i]
         day.attractions = _ordered(day.attractions, day.hotel)
     # Pair swaps preserve each day's count; do not turn a short day into a packed day.
+    closures = {}
+    def closed(place, date):
+        key = (place.item_id, date)
+        if key not in closures:
+            rule = parse_place_hours(place, date)
+            closures[key] = rule.closed or rule.outside_weekday
+        return closures[key]
+
     evaluated = 0
     for _ in range(MAX_REGION_PASSES):
         best = None
@@ -112,6 +146,8 @@ def prepare_regions(plan, request):
             # No increase in either day's suggested visit load after a swap.
             if a.attractions[ai].visit_duration != b.attractions[bi].visit_duration:
                 continue
+            if closed(a.attractions[ai], b.date) or closed(b.attractions[bi], a.date):
+                continue
             baseline = _cost(a.attractions, a.hotel) + _cost(b.attractions, b.hotel)
             left, right = list(a.attractions), list(b.attractions)
             left[ai], right[bi] = right[bi], left[ai]
@@ -123,6 +159,9 @@ def prepare_regions(plan, request):
             break
         i, j, left, right = best
         result.days[i].attractions, result.days[j].attractions = left, right
+    for i in editable:
+        day = result.days[i]
+        day.attractions = _refine_order(day)
     changed = [i for i, day in enumerate(result.days) if before[i] != [p.item_id for p in day.attractions]]
     for i in changed:
         day = result.days[i]

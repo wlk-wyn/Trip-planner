@@ -464,7 +464,7 @@ class LangGraphTripPlanner:
                 continue
             # A modest uncertainty penalty cannot force a long detour merely
             # to obtain parseable hours. Actual arrival still needs validation.
-            poi, _ = min(usable, key=lambda row: _restaurant_score(row[0], anchor, meal_type)
+            poi, _ = min(usable, key=lambda row: _restaurant_score(row[0], anchor, meal_type, request)
                          + (.25 if row[1] == 'unknown' else 0))
             used_restaurants.add(poi["name"])
             distance = round(_distance_km(anchor, _poi_location(poi)) * 1000)
@@ -603,14 +603,32 @@ def _distance_km(first: Location, second: Location) -> float:
     return 12742 * math.asin(min(1, math.sqrt(value)))
 
 
-def _restaurant_score(poi: dict, anchor: Location, meal_type: str) -> float:
+_LOCAL_FOOD = {'杭州': ('杭帮菜', '浙菜', '片儿川'), '北京': ('京菜', '北京菜', '烤鸭'),
+               '成都': ('川菜', '串串'), '上海': ('本帮菜', '生煎'), '广州': ('粤菜', '早茶'),
+               '重庆': ('重庆小面', '重庆火锅'), '西安': ('陕菜', '肉夹馍')}
+_FOOD_TERMS = {'素食', '素斋', '火锅', '小吃', '面馆', '海鲜', '家常菜', '清真', '烧烤',
+               *(term for terms in _LOCAL_FOOD.values() for term in terms)}
+
+
+def _restaurant_score(poi: dict, anchor: Location, meal_type: str, request=None) -> float:
     distance = _distance_km(anchor, _poi_location(poi))
     name = poi["name"]
     if meal_type == "breakfast":
         if any(word in name for word in ("早餐", "豆浆", "生煎", "烧麦", "面馆", "五芳斋")):
             distance -= 0.35
-    elif any(word in name for word in ("杭帮菜", "浙菜", "家常菜", "饭店", "酒楼", "餐厅")):
-        distance -= 0.45
+    elif any(word in name for word in ("家常菜", "饭店", "酒楼", "餐厅")):
+        distance -= .15
+    if request:
+        # Ranking cues only. A POI name never certifies dietary suitability.
+        label = name + ' ' + (poi.get('category') or '')
+        text = '，'.join([*request.preferences, request.free_text_input or ''])
+        matches = [term for term in _FOOD_TERMS if term in label and term in text]
+        if any(re.search(r'(?:不吃|不要|不想|避免|忌|不喜欢|不爱|别)[^，。；！？]{0,6}' + term, text) for term in matches):
+            distance += 2
+        elif matches:
+            distance -= .5
+        elif any(term in label for term in _LOCAL_FOOD.get(request.city.removesuffix('市'), ())):
+            distance -= .18
     return distance
 
 def _extract_place_names(content: str, city: str) -> List[str]:
